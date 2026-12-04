@@ -54,3 +54,11 @@ test('SentenceStream: Sprachwechsel bleibt getrennt', () => {
 test('speakable: Emojis werden nicht gesprochen', () => {
   assert.equal(speakable('Das ist gar nicht so schwer, oder? 😊✨').speech, 'Das ist gar nicht so schwer, oder?');
 });
+
+test('langRuns: russische Wörter im deutschen Satz werden russisch gesprochen', async () => {
+  const { langRuns } = await import('./text');
+  assert.deepEqual(langRuns('Спасибо — das heißt danke.'), [{ text: 'Спасибо —', lang: 'russian' }, { text: 'das heißt danke.', lang: 'german' }]);
+  assert.deepEqual(langRuns('Sag mal Привет zu mir.'), [{ text: 'Sag mal', lang: 'german' }, { text: 'Привет', lang: 'russian' }, { text: 'zu mir.', lang: 'german' }]);
+  assert.deepEqual(langRuns('Fünf Terminals laufen.'), [{ text: 'Fünf Terminals laufen.', lang: 'german' }]);
+  assert.deepEqual(langRuns('Молодец, очень хорошо!'), [{ text: 'Молодец, очень хорошо!', lang: 'russian' }]);
+});

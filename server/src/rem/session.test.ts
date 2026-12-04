@@ -98,3 +98,9 @@ test('Raum zu → keine Ereignisse', async () => {
   await settle();
   assert.equal(out.length, 0);
 });
+
+test('gemischter Satz: das russische Wort kommt als eigenes, russisch gesprochenes Stück', async () => {
+  const { s, out } = setup([[{ type: 'text', delta: 'Спасибо — das heißt danke.' }]]);
+  s.open(); s.hear('wie sagt man danke'); await done(out);
+  assert.deepEqual(speech(out).filter((p) => p.text).map((p) => [p.text, p.lang]), [['Спасибо —', 'russian'], ['das heißt danke.', 'german']]);
+});

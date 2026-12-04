@@ -92,3 +92,21 @@ export class SentenceStream {
 
   private cut(s: string): string[] { return s.length > MAX_SENTENCE ? cutLong(s) : [s]; }
 }
+
+/**
+ * A sentence split where the script changes, so a Russian word inside a
+ * German sentence is spoken by the Russian voice (and the rest in German).
+ * Words without letters (dashes, numbers) stay with the word before them.
+ */
+export function langRuns(sentence: string): Array<{ text: string; lang: 'german' | 'russian' }> {
+  const runs: Array<{ words: string[]; lang: 'german' | 'russian' | null }> = [];
+  for (const w of sentence.split(/\s+/).filter(Boolean)) {
+    const lang = /\p{Script=Cyrillic}/u.test(w) ? 'russian' : /\p{L}/u.test(w) ? 'german' : null;
+    const last = runs[runs.length - 1];
+    if (last && (lang === null || last.lang === lang || last.lang === null)) {
+      last.words.push(w);
+      if (last.lang === null) last.lang = lang;
+    } else runs.push({ words: [w], lang });
+  }
+  return runs.map((r) => ({ text: r.words.join(' '), lang: r.lang ?? 'german' }));
+}

@@ -12,7 +12,7 @@ import { LlmOffline, type ChatMsg, type LlmEvent, type ToolCall, type ToolSpec }
 import type { RemMemory } from './memory';
 import { systemPrompt } from './persona';
 import type { RemTerminal, RemTermState, TerminalBoard } from './terminals';
-import { langOf, SentenceStream, speakable } from './text';
+import { langOf, langRuns, SentenceStream, speakable } from './text';
 import { runTool, TOOL_SPECS, type RemCard, type RemPanel, type ToolCtx } from './tools';
 
 export const LOOK_AHEAD = 2;
@@ -207,7 +207,11 @@ export class RemSession {
     const { speech, urls } = speakable(sentence);
     turn.urls.push(...urls);
     if (!speech) return;
-    const lang = langOf(speech);
+    // A Russian word inside a German sentence gets its own piece in the Russian voice.
+    for (const run of langOf(speech) === 'russian' ? [{ text: speech, lang: 'russian' as const }] : langRuns(speech)) this.voicePiece(turn, run.text, run.lang);
+  }
+
+  private voicePiece(turn: Turn, speech: string, lang: 'german' | 'russian'): void {
     turn.chain = turn.chain.then(async () => {
       if (this.turn !== turn) return;
       const seq = turn.seq;
