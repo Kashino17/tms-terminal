@@ -263,6 +263,24 @@ export interface MacBiometricUnlockMessage {
   payload: { mode: 'remote' | 'sudo'; sessionId?: string; password?: string };
 }
 
+// ── Rem Live ─────────────────────────────────────────────────────────
+// The voice companion runs on the Mac (server/src/rem). Listening uses the
+// dictation messages with an id starting "rem-".
+export interface RemTerminalInfo { id: string; name: string; device: string; cli: string | null; state: 'working' | 'done' | 'waiting' | 'asking' | 'idle'; line: string; prompt?: { kind: string; question: string; options: string[] } }
+export interface RemOpenMessage { type: 'rem:open'; payload: { greet?: boolean } }
+export interface RemCloseMessage { type: 'rem:close'; payload?: Record<string, never> }
+export interface RemTypeMessage { type: 'rem:type'; payload: { text: string } }
+export interface RemStopMessage { type: 'rem:stop'; payload?: Record<string, never> }
+export interface RemPlayedMessage { type: 'rem:played'; payload: { seq: number } }
+export interface RemConfirmAnswerMessage { type: 'rem:confirm'; payload: { id: string; ok: boolean } }
+export interface RemPeersMessage { type: 'rem:peers'; payload: { device: string; terminals: RemTerminalInfo[] } }
+export type RemClientMessage = RemOpenMessage | RemCloseMessage | RemTypeMessage | RemStopMessage | RemPlayedMessage | RemConfirmAnswerMessage | RemPeersMessage;
+
+export interface RemServerMessage {
+  type: 'rem:state' | 'rem:speech' | 'rem:text' | 'rem:card' | 'rem:panel' | 'rem:sources' | 'rem:terminals' | 'rem:confirm' | 'rem:peer_action';
+  payload: Record<string, unknown>;
+}
+
 export type ClientMessage =
   | TerminalCreateMessage
   | TerminalInputMessage
@@ -316,7 +334,8 @@ export type ClientMessage =
   | TtsGenerateMessage
   | MacUnlockStatusRequestMessage
   | MacUnlockSetupMessage
-  | MacBiometricUnlockMessage;
+  | MacBiometricUnlockMessage
+  | RemClientMessage;
 
 // ── Server → Client ──────────────────────────────────────────────
 
@@ -698,7 +717,8 @@ export type ServerMessage =
   | AutopilotPromptSentMessage
   | AutopilotPromptDoneMessage
   | MacUnlockStatusMessage
-  | MacBiometricUnlockResultMessage;
+  | MacBiometricUnlockResultMessage
+  | RemServerMessage;
 
 // ── Remote access (its own WebSocket connection on /remote) ──────────
 // Deliberately not part of ClientMessage/ServerMessage: video and input travel

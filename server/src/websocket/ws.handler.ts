@@ -36,6 +36,7 @@ import { synthesize, voiceAvailable } from '../voice/engine';
 import { browserBridge } from '../browserbridge/browserbridge.manager';
 import { asPaste } from '../terminal/paste.policy';
 import { titleStore } from '../terminal/titles';
+import { createRemConnection } from '../rem/hub';
 import { cleanTitle } from '../terminal/titles.store';
 import { clipboardHub } from '../clipboard';
 import {
@@ -362,6 +363,8 @@ export function handleConnection(ws: WebSocket, ip: string): void {
     globalManager.getActivities(),
   );
   const stopActivity = globalManager.onActivity((sid, activity) => activityFeed.note(sid, activity));
+  // Rem Live: the voice companion's room for this app (server/src/rem).
+  const rem = createRemConnection((m) => send(ws, m as ServerMessage));
   activityFeed.start();
   // Vorlesen in der geklonten Stimme: höchstens ein Lauf je Verbindung.
   let speech: { reqId: string; run: SpeechRun } | null = null;
@@ -1006,7 +1009,8 @@ export function handleConnection(ws: WebSocket, ip: string): void {
       return;
     }
 
-    if (handleDictationMessage(dictations, msg, (m) => send(ws, m as ServerMessage))) return;
+    if (rem.handle(msg)) return;
+    if (handleDictationMessage(dictations, msg, (m) => { rem.dictation(m as { type: string; payload: Record<string, unknown> }); send(ws, m as ServerMessage); })) return;
     // The dictionary of this machine: answered to the asker, changes go to every connected app.
     if (handleDictionaryMessage(dictionary, dictationStats, msg, (m) => send(ws, m as ServerMessage),
       (m) => { for (const sock of liveSockets) send(sock, m as ServerMessage); })) return;
@@ -1418,6 +1422,7 @@ export function handleConnection(ws: WebSocket, ip: string): void {
   ws.on('close', () => {
     liveSockets.delete(ws);
     stopActivity();
+    rem.dispose();
     stopSpeech();
     logger.info(`Client disconnected: ${ip} — detaching ${ownedSessions.size} sessions (kept alive)`);
 

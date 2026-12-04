@@ -34,17 +34,23 @@ function setup(rounds: Round[], over: Partial<RemDeps> = {}) {
   return { s, out, seen, board };
 }
 const settle = () => new Promise((r) => setTimeout(r, 30));
+/** Waits until the turn is over (end piece or a subtitle-only answer) — robust when the suite runs in parallel. */
+async function done(out: RemOut[], ms = 4000): Promise<void> {
+  const until = Date.now() + ms;
+  const over = () => out.some((m) => (m.type === 'rem:speech' && (m.payload as { last: boolean }).last) || m.type === 'rem:text');
+  while (!over() && Date.now() < until) await new Promise((r) => setTimeout(r, 10));
+}
 const speech = (out: RemOut[]) => out.filter((m) => m.type === 'rem:speech').map((m) => m.payload as { seq: number; text: string; last: boolean; lang: string });
 
 test('zwei Sätze → zwei Stücke der Reihe nach, dann ein Schluss-Stück', async () => {
   const { s, out } = setup([[{ type: 'text', delta: 'Привет! Da bist ' }, { type: 'text', delta: 'du ja.' }]]);
-  s.open(); s.hear('hallo'); await settle();
+  s.open(); s.hear('hallo'); await done(out);
   assert.deepEqual(speech(out).map((p) => [p.seq, p.text, p.last, p.lang]), [[0, 'Привет!', false, 'russian'], [1, 'Da bist du ja.', false, 'german'], [2, '', true, 'german']]);
 });
 
 test('Links werden nicht gesprochen, sondern als Quellen geschickt', async () => {
   const { s, out } = setup([[{ type: 'text', delta: 'Hier ist was: https://qwen.ai/live. Schau mal.' }]]);
-  s.open(); s.hear('such mal'); await settle();
+  s.open(); s.hear('such mal'); await done(out);
   assert.ok(speech(out).every((p) => !p.text.includes('http')));
   assert.deepEqual(out.find((m) => m.type === 'rem:sources')?.payload, { urls: ['https://qwen.ai/live'] });
 });
@@ -60,14 +66,14 @@ test('stop() mitten im Strom → danach kein Stück mehr', async () => {
 
 test('LM Studio aus → Rem schläft und sagt es im Untertitel', async () => {
   const { s, out } = setup([new LlmOffline('down')]);
-  s.open(); s.hear('hallo'); await settle();
+  s.open(); s.hear('hallo'); await done(out);
   assert.ok(out.some((m) => m.type === 'rem:state' && (m.payload as { state: string }).state === 'sleep'));
   assert.match(String((out.find((m) => m.type === 'rem:text')?.payload as { text: string })?.text), /LM Studio/);
 });
 
 test('Werkzeug-Aufruf → Ergebnis geht in die zweite Runde', async () => {
-  const { s, seen } = setup([[{ type: 'tools', calls: [{ id: 'c1', name: 'terminals', args: '{}' }] }], [{ type: 'text', delta: 'Alles ruhig.' }]]);
-  s.open(); s.hear('was läuft?'); await settle();
+  const { s, seen, out } = setup([[{ type: 'tools', calls: [{ id: 'c1', name: 'terminals', args: '{}' }] }], [{ type: 'text', delta: 'Alles ruhig.' }]]);
+  s.open(); s.hear('was läuft?'); await done(out);
   const second = seen[1];
   assert.equal(second[second.length - 1].role, 'tool');
   assert.match(second[second.length - 1].content, /Pinterest Scraper/);
@@ -78,7 +84,8 @@ test('Ereignis während eines Zugs wird danach gesprochen', async () => {
   s.open(); s.hear('hallo');
   board.noteActivity('p1', { task: 'Parser', state: 'working' });
   board.noteActivity('p1', { task: 'Parser', state: 'done' });
-  await settle();
+  const until = Date.now() + 4000;
+  while (speech(out).filter((p) => p.last).length < 2 && Date.now() < until) await new Promise((r) => setTimeout(r, 10));
   const texts = speech(out).map((p) => p.text).filter(Boolean);
   assert.deepEqual(texts.slice(0, 2), ['Erster Satz.', 'Zweiter Satz.']);
   assert.match(texts[2], /Pinterest Scraper ist fertig/);
