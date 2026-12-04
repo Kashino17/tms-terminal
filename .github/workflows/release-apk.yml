@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Verlauf und Aenderungen im Lesemodus (Buch-Symbol): jetzt fuer Claude Code, Codex, Gemini CLI und OpenCode. Drei Reiter je Runde - Antwort, Verlauf (jeder Schritt der KI: gelesen, gesucht, Befehle mit Ausgabe und Exit-Code, bearbeitet) und Aenderungen (geaenderte Dateien dieser Runde oder der ganzen Sitzung, Diff wie in VS Code mit Zeilennummern, wortgenauer Markierung, ausgeblendete Zeilen nachladen, ganze Datei, im Explorer oeffnen). Der Server haelt dafuer Schnappschuesse des Projektordners in einem eigenen versteckten Speicher - das eigene Git-Repo wird nie angefasst. Das Buch erscheint, sobald in einem Terminal ein KI-CLI laeuft. Ausserdem: neues App-Logo, die alte Kompakt-Ansicht bei offener Tastatur ist komplett entfernt." \
+            --notes "Galaxy Watch: TMS Terminal laeuft jetzt auch auf der Uhr. Diese Version macht das Handy zur Bruecke - ist die Uhr nicht im heimischen WLAN, spricht sie ueber Bluetooth und das Handy (Tailscale) mit dem Rechner. Ein auf der Uhr gestartetes Terminal erscheint sofort auch in der App." \
             --latest
