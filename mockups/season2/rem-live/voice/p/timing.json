@@ -1,0 +1,232 @@
+{
+ "greet": {
+  "secs": 9.44,
+  "sentences": [
+   {
+    "text": "Привет!",
+    "start": 0.0,
+    "end": 0.88
+   },
+   {
+    "text": "Na, da bist du ja endlich.",
+    "start": 1.02,
+    "end": 3.1
+   },
+   {
+    "text": "Fünf Terminals laufen.",
+    "start": 3.24,
+    "end": 5.4
+   },
+   {
+    "text": "Eins ist gerade fertig geworden, und eins wartet auf dich.",
+    "start": 5.54,
+    "end": 9.3
+   }
+  ]
+ },
+ "recap": {
+  "secs": 6.84,
+  "sentences": [
+   {
+    "text": "Claude hat den Parser repariert, alle Tests sind grün.",
+    "start": 0.0,
+    "end": 3.44
+   },
+   {
+    "text": "Als Nächstes will es das Preview-Deployment prüfen.",
+    "start": 3.58,
+    "end": 6.7
+   }
+  ]
+ },
+ "perm_ask": {
+  "secs": 8.82,
+  "sentences": [
+   {
+    "text": "Beim TMS Server will Claude ein neues Paket installieren.",
+    "start": 0.0,
+    "end": 3.84
+   },
+   {
+    "text": "Das Auto-Approve greift hier nicht.",
+    "start": 3.98,
+    "end": 7.02
+   },
+   {
+    "text": "Soll ich für dich Ja drücken?",
+    "start": 7.16,
+    "end": 8.68
+   }
+  ]
+ },
+ "perm_done": {
+  "secs": 3.64,
+  "sentences": [
+   {
+    "text": "Erledigt.",
+    "start": 0.0,
+    "end": 0.96
+   },
+   {
+    "text": "Siehst du, ohne mich geht's eben nicht.",
+    "start": 1.1,
+    "end": 3.5
+   }
+  ]
+ },
+ "sources": {
+  "secs": 7.06,
+  "sentences": [
+   {
+    "text": "Ich hab dir fünf Quellen zu Qwen Live rausgesucht.",
+    "start": 0.0,
+    "end": 3.12
+   },
+   {
+    "text": "Die liegen unten, vorlesen muss ich die Links ja nicht.",
+    "start": 3.26,
+    "end": 6.917
+   }
+  ]
+ },
+ "verbatim_done": {
+  "secs": 4.12,
+  "sentences": [
+   {
+    "text": "Ist raus, Wort für Wort.",
+    "start": 0.0,
+    "end": 2.0
+   },
+   {
+    "text": "Ich hab nichts verändert, versprochen.",
+    "start": 2.14,
+    "end": 3.98
+   }
+  ]
+ },
+ "browser": {
+  "secs": 6.6,
+  "sentences": [
+   {
+    "text": "Hier ist das Verlauf-Mockup, live über Tailscale.",
+    "start": 0.0,
+    "end": 4.0
+   },
+   {
+    "text": "Ich scroll dir zu den Änderungen.",
+    "start": 4.14,
+    "end": 6.46
+   }
+  ]
+ },
+ "interrupt": {
+  "secs": 5.78,
+  "sentences": [
+   {
+    "text": "Oh, kurz dazwischen!",
+    "start": 0.0,
+    "end": 1.92
+   },
+   {
+    "text": "Deploy Watch fragt:",
+    "start": 2.06,
+    "end": 3.5
+   },
+   {
+    "text": "Preview oder Produktion?",
+    "start": 3.64,
+    "end": 5.64
+   }
+  ]
+ },
+ "answer_done": {
+  "secs": 2.14,
+  "sentences": [
+   {
+    "text": "Gemacht, Preview ist raus.",
+    "start": 0.0,
+    "end": 2.0
+   }
+  ]
+ },
+ "overview": {
+  "secs": 5.8,
+  "sentences": [
+   {
+    "text": "Pinterest ist fertig, Game Build braucht noch etwa zwei Minuten.",
+    "start": 0.0,
+    "end": 4.08
+   },
+   {
+    "text": "Der Rest läuft ruhig.",
+    "start": 4.22,
+    "end": 5.66
+   }
+  ]
+ },
+ "learn": {
+  "secs": 6.3,
+  "sentences": [
+   {
+    "text": "Sehr gern!",
+    "start": 0.0,
+    "end": 1.12
+   },
+   {
+    "text": "Erstes Wort:",
+    "start": 1.26,
+    "end": 2.3
+   },
+   {
+    "text": "Привет.",
+    "start": 2.44,
+    "end": 3.16
+   },
+   {
+    "text": "Das heißt Hallo.",
+    "start": 3.3,
+    "end": 4.82
+   },
+   {
+    "text": "Sag mal nach!",
+    "start": 4.96,
+    "end": 6.16
+   }
+  ]
+ },
+ "learn_good": {
+  "secs": 4.98,
+  "sentences": [
+   {
+    "text": "Молодец!",
+    "start": 0.0,
+    "end": 1.04
+   },
+   {
+    "text": "Noch ein bisschen weicher am Ende.",
+    "start": 1.18,
+    "end": 3.02
+   },
+   {
+    "text": "So wie ich es sage.",
+    "start": 3.16,
+    "end": 4.84
+   }
+  ]
+ },
+ "bg": {
+  "secs": 7.96,
+  "sentences": [
+   {
+    "text": "Ich bin noch da, auch wenn du mich nicht siehst.",
+    "start": 0.0,
+    "end": 2.72
+   },
+   {
+    "text": "Game Build ist fertig, alles stabil über sechzig Bildern pro Sekunde.",
+    "start": 2.86,
+    "end": 7.82
+   }
+  ]
+ }
+}

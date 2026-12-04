@@ -1,0 +1,35 @@
+[
+ {
+  "id": "l",
+  "name": "Nachtsamt",
+  "desc": "langsam, sinnlich, warm-rau",
+  "ref": "Привет… Я Рем. Ну что, поработаем вместе? Я буду рядом… и, может быть, немножко тебя отвлекать.",
+  "instruct": "Warm alto voice of a Russian woman aged twenty-five. Low-medium pitch, soft velvet with a light natural huskiness in the lower register. Slow, tender and sweet, a quiet suggestive smile, as if she is a little amused and enjoys talking to you. Close and intimate, authentic, relaxed breathing. Not bright, not high, not old."
+ },
+ {
+  "id": "m",
+  "name": "Nachtsamt +3",
+  "from": "l",
+  "semitones": 3,
+  "ref": "Привет… Я Рем. Ну что, поработаем вместе? Я буду рядом… и, может быть, немножко тебя отвлекать."
+ },
+ {
+  "id": "n",
+  "name": "Nachtsamt +5",
+  "from": "l",
+  "semitones": 5,
+  "ref": "Привет… Я Рем. Ну что, поработаем вместе? Я буду рядом… и, может быть, немножко тебя отвлекать."
+ },
+ {
+  "id": "o",
+  "name": "Süß & nah",
+  "ref": "Привет… Я Рем. Ну что, поработаем вместе? Я буду рядом… и, может быть, немножко тебя отвлекать.",
+  "instruct": "A cute, sweet young Russian woman about twenty-two with a medium-high pitch. Soft and breathy, close to the microphone, with natural audible breaths and a gentle smile. Tender, a little shy but playfully flirtatious, quietly seductive and teasing. Authentic and unpolished like a real voice message, relaxed pace, not squeaky, not childish, not deep."
+ },
+ {
+  "id": "p",
+  "name": "Kuschelig",
+  "ref": "Привет… Я Рем. Ну что, поработаем вместе? Я буду рядом… и, может быть, немножко тебя отвлекать.",
+  "instruct": "A cute and sexy young Russian girlfriend voice, around twenty-two, medium-high pitch, warm and airy with a soft natural breathiness. She speaks slowly and tenderly, smiling, a little sleepy and cuddly, teasing in an innocent way. Real human recording with breaths and small pauses, not polished, not like an AI narrator, not high-pitched like a child."
+ }
+]

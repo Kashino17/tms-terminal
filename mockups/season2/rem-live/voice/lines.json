@@ -1,0 +1,96 @@
+{
+ "greet": [
+  [
+   "ru",
+   "Привет!"
+  ],
+  [
+   "de",
+   "Na, da bist du ja endlich. Fünf Terminals laufen. Eins ist gerade fertig geworden, und eins wartet auf dich."
+  ]
+ ],
+ "recap": [
+  [
+   "de",
+   "Claude hat den Parser repariert, alle Tests sind grün. Als Nächstes will es das Preview-Deployment prüfen."
+  ]
+ ],
+ "perm_ask": [
+  [
+   "de",
+   "Beim TMS Server will Claude ein neues Paket installieren. Das Auto-Approve greift hier nicht. Soll ich für dich Ja drücken?"
+  ]
+ ],
+ "perm_done": [
+  [
+   "de",
+   "Erledigt. Siehst du, ohne mich geht's eben nicht."
+  ]
+ ],
+ "sources": [
+  [
+   "de",
+   "Ich hab dir fünf Quellen zu Qwen Live rausgesucht. Die liegen unten, vorlesen muss ich die Links ja nicht."
+  ]
+ ],
+ "verbatim_done": [
+  [
+   "de",
+   "Ist raus, Wort für Wort. Ich hab nichts verändert, versprochen."
+  ]
+ ],
+ "browser": [
+  [
+   "de",
+   "Hier ist das Verlauf-Mockup, live über Tailscale. Ich scroll dir zu den Änderungen."
+  ]
+ ],
+ "interrupt": [
+  [
+   "de",
+   "Oh, kurz dazwischen! Deploy Watch fragt: Preview oder Produktion?"
+  ]
+ ],
+ "answer_done": [
+  [
+   "de",
+   "Gemacht, Preview ist raus."
+  ]
+ ],
+ "overview": [
+  [
+   "de",
+   "Pinterest ist fertig, Game Build braucht noch etwa zwei Minuten. Der Rest läuft ruhig."
+  ]
+ ],
+ "learn": [
+  [
+   "de",
+   "Sehr gern! Erstes Wort:"
+  ],
+  [
+   "ru",
+   "Привет."
+  ],
+  [
+   "de",
+   "Das heißt Hallo. Sag mal nach!"
+  ]
+ ],
+ "learn_good": [
+  [
+   "ru",
+   "Молодец!"
+  ],
+  [
+   "de",
+   "Noch ein bisschen weicher am Ende. So wie ich es sage."
+  ]
+ ],
+ "bg": [
+  [
+   "de",
+   "Ich bin noch da, auch wenn du mich nicht siehst. Game Build ist fertig, alles stabil über sechzig Bildern pro Sekunde."
+  ]
+ ]
+}

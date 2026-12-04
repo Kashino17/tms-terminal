@@ -1,0 +1,14 @@
+<!doctype html><html><head><meta name=viewport content="width=device-width,initial-scale=1">
+<style>body{margin:0;background:var(--bg,#1a1530)}canvas{width:100vw;height:100vh;display:block}</style>
+<script src="vendor/live2dcubismcore.min.js"></script><script src="vendor/pixi.min.js"></script><script src="vendor/cubism4.min.js"></script></head><body><canvas id=c></canvas>
+<script>
+const q=new URLSearchParams(location.search);if(q.get('t'))document.documentElement.style.setProperty('--bg','transparent');const n=q.get('m')||'Mao';
+(async()=>{const c=document.getElementById('c');
+ const app=new PIXI.Application({view:c,backgroundAlpha:0,resizeTo:window,antialias:true});
+ const m=await PIXI.live2d.Live2DModel.from(`models/${n}/${n}.model3.json`,{autoInteract:false});
+ app.stage.addChild(m);window.M=m;
+ const s=(innerHeight*(+q.get('z')||1.9))/m.height; m.scale.set(s); m.x=(innerWidth-m.width)/2; m.y=innerHeight*(+q.get('y')||0.04);
+ if(q.get('exp')) m.expression(q.get('exp'));
+ if(q.get('mo')) m.motion('TapBody',+q.get('mo'),3);
+ window.ready=1;})();
+</script></body></html>
