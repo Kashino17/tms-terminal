@@ -99,6 +99,15 @@
         <action android:name="android.intent.action.TIME_SET"/>
       </intent-filter>
     </receiver>
+    <!-- Relay for the TMS watch app away from home (Wear Data Layer → server). -->
+    <service
+      android:name=".WatchRelayService"
+      android:exported="true">
+      <intent-filter>
+        <action android:name="com.google.android.gms.wearable.MESSAGE_RECEIVED"/>
+        <data android:scheme="wear" android:host="*" android:pathPrefix="/tms/"/>
+      </intent-filter>
+    </service>
     <service
       android:name=".ConnectionService"
       android:exported="false"

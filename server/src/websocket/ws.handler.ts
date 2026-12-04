@@ -49,6 +49,31 @@ import {
 // Der Titel eines Terminals gehoert dem Server (titles.store.ts): so ueberlebt
 // er eine Neuinstallation der App und ist auf jedem Geraet derselbe.
 const liveSockets = new Set<WebSocket>();
+/** Closed elsewhere (the watch): end the PTY, forget the title, every app drops the card. */
+export function closeTerminalExternally(sessionId: string): boolean {
+  if (!globalManager.getSession(sessionId)) return false;
+  captureSoon(); // a closed terminal must not come back after a restart
+  forgetTitle(sessionId);
+  lastQuestionPush.delete(sessionId);
+  const ok = globalManager.closeSession(sessionId);
+  const data = JSON.stringify({ type: 'terminal:closed', sessionId, payload: {} });
+  for (const sock of liveSockets) if (sock.readyState === 1) sock.send(data);
+  return ok;
+}
+/** A terminal was started elsewhere (the watch): every app adds a card and reattaches. */
+export function announceSession(sessionId: string, title: string | null): void {
+  const data = JSON.stringify({ type: 'terminal:spawned', sessionId, payload: { title } });
+  for (const sock of liveSockets) {
+    if (sock.readyState === 1) sock.send(data);
+  }
+}
+/** Rename from outside a connection (the watch): store + tell every app. */
+export function renameTerminal(sessionId: string, raw: string): boolean {
+  const title = cleanTitle(raw);
+  if (!title || !globalManager.getSession(sessionId)) return false;
+  if (titleStore.set(sessionId, title)) broadcastTitle(sessionId, title);
+  return true;
+}
 function broadcastTitle(sessionId: string, title: string | null): void {
   const msg: ServerMessage = { type: 'terminal:title', sessionId, payload: { title } };
   const data = JSON.stringify(msg);

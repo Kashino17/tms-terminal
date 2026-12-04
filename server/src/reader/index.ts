@@ -49,6 +49,8 @@ const roots = new Map<string, string>();
 
 let watch: ReaderWatch | null = null;
 export function useWatch(w: ReaderWatch): void { watch = w; }
+/** The watch that knows which terminals run which AI tool (null before startup). */
+export function currentReaderWatch(): ReaderWatch | null { return watch; }
 
 async function parseFor(kind: CliKind, sessionId: string, shellPid: number, cliCwd: string | null, live: boolean): Promise<{ parsed: Parsed; file?: string } | { reason: NoTranscript | 'error' }> {
   const prev = last.get(sessionId);

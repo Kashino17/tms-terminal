@@ -587,6 +587,17 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
         if (typeof m.payload?.title === 'string' && m.payload.title) applyServerTitle(m.sessionId, m.payload.title);
         return;
       }
+      // Started on the watch: add the card like a restored one (it attaches itself).
+      if (m?.type === 'terminal:spawned' && m.sessionId) {
+        if (useTerminalStore.getState().getTabs(srvId).some((t) => t.sessionId === m.sessionId)) return;
+        const name = (typeof m.payload?.title === 'string' && m.payload.title) || 'Terminal';
+        sessionServer.current[m.sessionId] = srvId;
+        useTerminalStore.getState().addTab(srvId, {
+          id: m.sessionId, sessionId: m.sessionId, title: name, serverId: srvId, active: false,
+        });
+        call('restoreSessions', [{ sessionId: m.sessionId, name, serverId: srvId }]);
+        return;
+      }
       if (m?.type === 'terminal:created' && m.sessionId) {
         sessionServer.current[m.sessionId] = srvId;
         const pending = pendingFor(srvId).shift();

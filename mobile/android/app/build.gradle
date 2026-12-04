@@ -155,6 +155,8 @@ dependencies {
     implementation("com.facebook.react:react-android")
     // Gebetszeiten auf dem Handy (ohne Netz), siehe prayer/PrayerEngine.kt
     implementation("com.batoulapps.adhan:adhan:1.2.1")
+    // Galaxy Watch relay (WatchRelayService): Wear Data Layer
+    implementation("com.google.android.gms:play-services-wearable:19.0.0")
 
     def isGifEnabled = (findProperty('expo.gif.enabled') ?: "") == "true";
     def isWebpEnabled = (findProperty('expo.webp.enabled') ?: "") == "true";

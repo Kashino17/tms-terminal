@@ -70,6 +70,16 @@ class FcmService {
       logger.warn(`FCM: Send failed — ${msg}`);
     }
   }
+
+  /**
+   * Data-only message (no `notification` block): the receiving app builds the
+   * notification itself — the watch adds its own Ja/Nein actions. Throws on a
+   * dead token so the caller can drop it.
+   */
+  async sendData(token: string, data: Record<string, string>): Promise<void> {
+    if (!this.ready || !this.admin) throw new Error('FCM not ready');
+    await this.admin.messaging().send({ token, data, android: { priority: 'high', ttl: 10 * 60 * 1000 } });
+  }
 }
 
 export const fcmService = new FcmService();
