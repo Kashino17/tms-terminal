@@ -27,6 +27,10 @@ Thumbs.db
 mobile/android/app/build/
 mobile/android/.gradle/
 mobile/ios/build/
+# iPhone-Projekt ist eingecheckt (ios-install.sh); nur Pods und Build nicht
+# Werkzeug-Symlinks anderer Agenten, nicht Teil dieses Projekts
+mobile/.goose/
+mobile/.agents/
 
 # Binaries
 *.apk
@@ -49,3 +53,8 @@ mobile/android/app/google-services.json
 .superpowers/
 mcp-server/node_modules/
 mcp-server/dist/
+
+# Python bytecode (written when the sidecar tests run)
+__pycache__/
+*.pyc
+mobile/ios/Pods/

@@ -1,3 +1,2 @@
-import 'react-native-gesture-handler';
-
+import './src/services/nativeQueueTrace';
 export { default } from './src/App';
