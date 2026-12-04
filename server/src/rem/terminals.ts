@@ -34,6 +34,9 @@ export class TerminalBoard {
 
   constructor(private src: BoardSources) {}
 
+  /** This server's own device name; everything else is a peer. */
+  get device(): string { return this.src.device; }
+
   notePrompt(sid: string, cls: PromptClass | null): void {
     this.changing(sid, () => { if (cls && cls.kind !== 'none') this.prompts.set(sid, cls); else this.prompts.delete(sid); });
   }
