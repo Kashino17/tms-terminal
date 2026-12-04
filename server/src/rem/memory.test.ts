@@ -1,0 +1,33 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as fs from 'node:fs';
+import * as os from 'node:os';
+import * as path from 'node:path';
+import { RemMemory } from './memory';
+
+const tmp = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rem-mem-')), 'rem', 'history.json');
+
+test('RemMemory: behält die letzten 40 Nachrichten und übersteht einen Neustart', async () => {
+  const file = tmp();
+  const m = new RemMemory(file);
+  for (let i = 0; i < 50; i++) m.add({ role: i % 2 ? 'assistant' : 'user', content: `n${i}` });
+  await m.save();
+  const again = new RemMemory(file).load();
+  assert.equal(again.length, 40);
+  assert.equal(again[0].content, 'n10');
+  assert.equal(again[39].content, 'n49');
+});
+
+test('RemMemory: Werkzeug-Nachrichten werden nicht gespeichert', async () => {
+  const file = tmp();
+  const m = new RemMemory(file);
+  m.add({ role: 'user', content: 'hi' }, { role: 'assistant', content: '', tool_calls: [{ id: 'a', name: 'terminals', args: '{}' }] }, { role: 'tool', content: '[]', tool_call_id: 'a' }, { role: 'assistant', content: 'Alles ruhig.' });
+  assert.deepEqual(m.load().map((x) => x.content), ['hi', 'Alles ruhig.']);
+});
+
+test('RemMemory: kaputte Datei → leeres Gedächtnis statt Absturz', () => {
+  const file = tmp();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '{kaputt');
+  assert.deepEqual(new RemMemory(file).load(), []);
+});
