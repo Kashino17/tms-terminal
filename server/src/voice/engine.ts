@@ -12,6 +12,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { logger } from '../utils/logger';
 import { findFfmpeg } from '../audio/ffmpeg-decode';
+import { lipEnvelope } from './envelope';
 
 const MODEL = 'mlx-community/Qwen3-TTS-12Hz-1.7B-Base-8bit';
 const IDLE_EXIT_MS = 5 * 60 * 1000;
@@ -40,6 +41,23 @@ export function voicePaths(home = os.homedir(), root = serverRoot(), env: NodeJS
     refText: path.join(home, '.tms-terminal', 'voice_24k_15s.txt'),
     modelDir: path.join(hub, 'models--' + MODEL.replace('/', '--')),
   };
+}
+
+/** Rem Live's own voice ("Kuschelig"); the reading mode keeps voice_24k_15s. */
+export function remVoicePaths(home = os.homedir()): { ref: string; refText: string } {
+  const dir = path.join(home, '.tms-terminal', 'rem-voice');
+  return { ref: path.join(dir, 'ref.wav'), refText: path.join(dir, 'ref.txt') };
+}
+
+export interface SynthOptions { ref?: string; refText?: string; lang?: 'german' | 'russian' }
+
+/** One line of the sidecar protocol. Reference and language only when asked for. */
+export function voiceRequest(id: string, text: string, opts: SynthOptions = {}): string {
+  const req: Record<string, string> = { id, text };
+  if (opts.ref) req.ref = opts.ref;
+  if (opts.refText) req.ref_text = opts.refText;
+  if (opts.lang) req.lang = opts.lang;
+  return JSON.stringify(req);
 }
 
 /**
@@ -143,7 +161,7 @@ export function encodeMp3(pcm: Buffer, rate: number): Promise<Buffer> {
 }
 
 /** One sentence → MP3 in the cloned voice. */
-export async function synthesize(text: string): Promise<{ audio: Buffer; ms: number }> {
+export async function synthesize(text: string, opts: SynthOptions = {}): Promise<{ audio: Buffer; ms: number; envelope: number[] }> {
   await ensureRunning();
   const proc = child;
   if (!proc?.stdin) throw new Error('voice sidecar not running');
@@ -151,10 +169,10 @@ export async function synthesize(text: string): Promise<{ audio: Buffer; ms: num
   const raw = await new Promise<{ pcm: Buffer; rate: number; secs: number }>((resolve, reject) => {
     const timer = setTimeout(() => { pending.delete(id); reject(new Error('voice timed out')); }, REQUEST_TIMEOUT_MS);
     pending.set(id, { resolve, reject, timer });
-    proc.stdin!.write(JSON.stringify({ id, text }) + '\n');
+    proc.stdin!.write(voiceRequest(id, text, opts) + '\n');
   });
   armIdle();
-  return { audio: await encodeMp3(raw.pcm, raw.rate), ms: Math.round(raw.secs * 1000) };
+  return { audio: await encodeMp3(raw.pcm, raw.rate), ms: Math.round(raw.secs * 1000), envelope: lipEnvelope(raw.pcm, raw.rate) };
 }
 
 export function shutdownVoice(): void {

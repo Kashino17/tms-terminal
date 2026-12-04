@@ -47,3 +47,15 @@ test('encodeMp3: aus rohem Ton wird ein kleines MP3', { skip: findFfmpeg() ? fal
   assert.ok(mp3.length > 2000 && mp3.length < pcm.length / 4, `MP3 ${mp3.length} B aus ${pcm.length} B`);
   assert.ok(mp3[0] === 0xff || mp3.subarray(0, 3).toString() === 'ID3', 'beginnt wie ein MP3');
 });
+
+test('voiceRequest: Referenz und Sprache gehen nur mit, wenn gesetzt', async () => {
+  const { voiceRequest } = await import('./engine');
+  assert.deepEqual(JSON.parse(voiceRequest('v1', 'Hallo')), { id: 'v1', text: 'Hallo' });
+  assert.deepEqual(JSON.parse(voiceRequest('v2', 'Привет', { ref: '/r.wav', refText: 'Привет! Я Рем.', lang: 'russian' })),
+    { id: 'v2', text: 'Привет', ref: '/r.wav', ref_text: 'Привет! Я Рем.', lang: 'russian' });
+});
+
+test('remVoicePaths: Rems eigene Stimme liegt neben der Lesemodus-Stimme', async () => {
+  const { remVoicePaths } = await import('./engine');
+  assert.deepEqual(remVoicePaths('/h'), { ref: '/h/.tms-terminal/rem-voice/ref.wav', refText: '/h/.tms-terminal/rem-voice/ref.txt' });
+});

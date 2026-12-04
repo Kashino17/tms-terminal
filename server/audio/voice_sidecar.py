@@ -65,7 +65,10 @@ def main():
         try:
             parts = []
             rate = 24000
-            for r in model.generate(text=text, ref_audio=ref, ref_text=ref_text, lang_code=req.get("lang") or "german"):
+            # A request may bring its own reference (Rem Live speaks in a different voice than the reader).
+            use_ref = req.get("ref") or ref
+            use_text = (req.get("ref_text") or "").strip() or ref_text
+            for r in model.generate(text=text, ref_audio=use_ref, ref_text=use_text, lang_code=req.get("lang") or "german"):
                 parts.append(np.array(r.audio))
                 rate = int(getattr(r, "sample_rate", rate) or rate)
             if not parts:
