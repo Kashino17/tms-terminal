@@ -4,7 +4,7 @@ import * as http from 'http';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { receiveMedia } from './upload.handler';
+import { receiveMedia, uploadDir } from './upload.handler';
 
 // Videos aus der Screenshots-Galerie kommen als multipart/form-data an
 // (/upload/media). receiveMedia ist der Teil hinter der Anmeldung.
@@ -89,4 +89,10 @@ test('Formular ohne Datei: 400', async () => {
   form.append('notiz', 'nur text');
   const r = await fetch(base, { method: 'POST', body: form });
   assert.strictEqual(r.status, 400);
+});
+
+test('Uploads landen auf dem Mac in ~/Developer/Uploads, nicht im iCloud-Schreibtisch', () => {
+  assert.equal(uploadDir('Screenshots', 'darwin', '/Users/x'), '/Users/x/Developer/Uploads/Screenshots');
+  assert.equal(uploadDir('Drawings', 'darwin', '/Users/x'), '/Users/x/Developer/Uploads/Drawings');
+  assert.equal(uploadDir('Screenshots', 'linux', '/home/x'), '/home/x/Desktop/Screenshots');
 });

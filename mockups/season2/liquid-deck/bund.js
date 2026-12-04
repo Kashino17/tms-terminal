@@ -212,12 +212,17 @@
     const base = path.split(t.sep).pop();
     return [['src', 'd'], ['assets', 'd'], [`${base.toLowerCase().replace(/\s+/g, '-')}-notes.md`, 'f', 5 * KB, 2], ['cover.png', 'f', 2.1 * MB, 4], ['index.ts', 'f', 9 * KB, 1]];
   }
+  /** Mac: the projects folder (~/Desktop is synced by iCloud). Windows: the desktop. */
+  const isMacDev = (id) => devIcon(servers().find((x) => x.id === id)) === 'mac';
+  const startDir = (id) => (LIVE() ? (isMacDev(id) ? '~/Developer' : '~/Desktop') : tree().start);
+  /** ~/Developer, also once the Mac has answered with the absolute path. */
+  const isDevHome = (p) => p === '~/Developer' || /^\/(Users|home)\/[^/]+\/Developer$/.test(FAV.norm(p));
   function fxOpen(at) {
     fx.pinDev = null;
     fx.dev = activeSrv().id;
-    // startet auf dem Schreibtisch, merkt sich den Ort pro Gerät — oder genau dort (Lesemodus: „Im Explorer öffnen“)
+    // startet bei den Projekten (Mac) bzw. auf dem Schreibtisch, merkt sich den Ort pro Gerät — oder genau dort (Lesemodus: „Im Explorer öffnen“)
     if (at && LIVE()) fx.cwd[fx.dev] = at;
-    if (!fx.cwd[fx.dev]) fx.cwd[fx.dev] = LIVE() ? '~/Desktop' : tree().start;
+    if (!fx.cwd[fx.dev]) fx.cwd[fx.dev] = startDir(fx.dev);
     if (LIVE()) fxLoad(fx.cwd[fx.dev]);
     fx.q = ''; panel.querySelector('.fx2-search input').value = '';
     fxSelect(false);
@@ -239,7 +244,7 @@
     if (d === fx.dev) return;
     // Gerätewechsel: gemerkten Ordner + letzte Liste SOFORT zeigen, frisch nachladen.
     fx.dev = d;
-    if (!fx.cwd[d]) fx.cwd[d] = LIVE() ? '~/Desktop' : tree().start;
+    if (!fx.cwd[d]) fx.cwd[d] = startDir(d);
     fxSelect(false); fxRender();
     if (LIVE()) fxLoad(fx.cwd[d]);
   }
@@ -432,7 +437,7 @@
     if (msg) say(msg);
   }
   function favToggle(path) {
-    // Vor der ersten Antwort des Rechners steht hier noch "~/Desktop" — der
+    // Vor der ersten Antwort des Rechners steht hier noch "~/Developer" — der
     // echte Pfad kommt gleich. Erst dann merken, sonst passt er später nicht.
     if (LIVE() && /^~/.test(path)) { say('Ordner lädt noch …'); return; }
     const was = FAV.isFav(fx.favs, fx.dev, path);
@@ -442,6 +447,8 @@
   function favRender(cwd) {
     const favs = FAV.listFor(fx.favs, fx.dev), cur = FAV.norm(cwd), on = FAV.isFav(fx.favs, fx.dev, cwd);
     const html = `<button class="fx2-fav-add${on ? ' is-on' : ''}" data-fx="favcur" aria-label="${on ? 'Favorit entfernen' : 'Diesen Ordner als Favorit merken'}">${ic(on ? 'starOn' : 'star')}${favs.length ? '' : '<span>Diesen Ordner merken</span>'}</button>` +
+      // Mac: „Projekte“ (~/Developer) steht immer vorne — außer er ist schon ein eigener Favorit.
+      (isMacDev(fx.dev) && !favs.some((f) => isDevHome(f.path)) ? `<button class="fx2-fav fx2-fav--fixed${isDevHome(cur) ? ' is-cur' : ''}" data-fav="~/Developer" data-fixed="1">${ic('fCode')}<span>Projekte</span></button>` : '') +
       favs.map((f) => `<button class="fx2-fav${FAV.norm(f.path) === cur ? ' is-cur' : ''}" data-fav="${esc(f.path)}">${ic('fFolder')}<span>${esc(f.label)}</span></button>`).join('');
     // Nur bei Änderung neu setzen — sonst springt die Leiste beim Blättern an den Anfang.
     if (html === fx.favHtml) return;
@@ -454,7 +461,8 @@
   favBar.addEventListener('pointerdown', (e) => {
     const chip = e.target.closest('.fx2-fav'); if (!chip) return;
     chip.classList.add('is-pressed');
-    favPress = { chip, x: e.clientX, y: e.clientY, long: false, t: setTimeout(() => {
+    // the fixed chip has no menu (nothing to rename or remove)
+    favPress = { chip, x: e.clientX, y: e.clientY, long: false, t: chip.dataset.fixed ? 0 : setTimeout(() => {
       favPress.long = true; chip.classList.remove('is-pressed'); if (navigator.vibrate) navigator.vibrate(12); favMenu(chip.dataset.fav);
     }, 450) };
   });

@@ -6,6 +6,15 @@ import { validateToken } from '../auth/jwt.service';
 import { logger } from '../utils/logger';
 import Busboy from 'busboy';
 
+
+/**
+ * Where uploads from the app land. On the Mac not on the Desktop: that folder
+ * is synced by iCloud, and every photo or video would be uploaded again.
+ */
+export function uploadDir(sub: string, platform: NodeJS.Platform = process.platform, home = os.homedir()): string {
+  return platform === 'darwin' ? path.join(home, 'Developer', 'Uploads', sub) : path.join(home, 'Desktop', sub);
+}
+
 interface UploadBody {
   filename: string;
   data: string; // base64
@@ -77,7 +86,7 @@ function handleUpload(
       const base = path.basename(filename, ext).replace(/[^a-zA-Z0-9_-]/g, '_');
       const finalName = `${Date.now()}_${base}${ext}`;
 
-      const dir = path.join(os.homedir(), 'Desktop', opts.outputDir);
+      const dir = uploadDir(opts.outputDir);
       fs.mkdirSync(dir, { recursive: true });
 
       const filePath = path.join(dir, finalName);
@@ -239,7 +248,7 @@ function handleMultipartUpload(
   }
 
   receiveMedia(req, res, {
-    dir: path.join(os.homedir(), 'Desktop', opts.outputDir),
+    dir: uploadDir(opts.outputDir),
     defaultExt: opts.defaultExt,
     label: opts.subDir,
   });
