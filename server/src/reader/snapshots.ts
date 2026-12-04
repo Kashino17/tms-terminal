@@ -9,6 +9,14 @@
  *
  * Folders that are not projects (the home folder, the disk root) and folders
  * with too many files are not snapshotted.
+ *
+ * iCloud ("Optimize Mac Storage") leaves files on disk as dataless stubs that
+ * download when read — reading thousands of them stalls for minutes. So the
+ * store does not use `git add -A`: it lists the files itself, skips stubs
+ * (lstat: size > 0 but no blocks on disk) and hands the rest to
+ * `git update-index`. A stub that was snapshotted before keeps its entry. One
+ * that never was is a "ghost": when it is downloaded later it would look new,
+ * so diffs leave out ghosts that appear as added.
  */
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -23,6 +31,8 @@ export interface Snap { at: number; tree: string }
 const MAX_FILES = 25_000;
 const MAX_SNAPS = 800;
 const ADD_TIMEOUT_MS = 30_000;
+/** The first snapshot reads every file once. */
+const FIRST_TIMEOUT_MS = 180_000;
 const SLOW_PAUSE_MS = 30 * 60_000;
 const EMPTY_TREE = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 const EXCLUDE = [
@@ -40,6 +50,13 @@ interface Store {
   cost: number;
   /** A snapshot did not finish (e.g. iCloud files that download on read): pause until then. */
   slowUntil: number;
+  /** Files skipped as iCloud stubs while not yet in the store (see header). */
+  ghosts: Set<string>;
+}
+
+/** An iCloud file whose content is not on disk (reading it would download it). */
+function isStub(st: fs.Stats): boolean {
+  return process.platform === 'darwin' && st.isFile() && st.size > 0 && st.blocks === 0;
 }
 
 export class Snapshots {
@@ -48,13 +65,14 @@ export class Snapshots {
 
   constructor(private readonly base = path.join(os.homedir(), '.tms-terminal', 'snapshots')) {}
 
-  private run(args: string[], store: Store | null, opts: { timeout?: number; maxBuffer?: number; cwd?: string } = {}): Promise<string> {
+  private run(args: string[], store: Store | null, opts: { timeout?: number; maxBuffer?: number; cwd?: string; input?: string } = {}): Promise<string> {
     const env: NodeJS.ProcessEnv = { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C' };
     const pre: string[] = ['-c', 'core.quotepath=false', '-c', 'core.autocrlf=false', '-c', 'core.safecrlf=false'];
     if (store) { env.GIT_INDEX_FILE = path.join(store.gitDir, 'tms-index'); pre.push('--git-dir', store.gitDir, '--work-tree', store.root); }
     return new Promise((resolve, reject) => {
-      execFile('git', [...pre, ...args], { env, cwd: opts.cwd || store?.root, timeout: opts.timeout ?? 60_000, maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024, windowsHide: true },
-        (err, stdout) => (err ? reject(err) : resolve(stdout)));
+      const child = execFile('git', [...pre, ...args], { env, cwd: opts.cwd || store?.root, timeout: opts.timeout ?? 60_000, maxBuffer: opts.maxBuffer ?? 64 * 1024 * 1024, windowsHide: true },
+        (err, stdout, stderr) => (err ? reject(Object.assign(err, { stderr: String(stderr || '') })) : resolve(stdout)));
+      if (opts.input != null) { child.stdin?.on('error', () => { /* git died; the callback reports it */ }); child.stdin?.end(opts.input); }
     });
   }
 
@@ -77,7 +95,10 @@ export class Snapshots {
     const gitDir = path.join(this.base, this.keyOf(root) + '.git');
     let snaps: Snap[] = [];
     try { snaps = JSON.parse(fs.readFileSync(path.join(gitDir, 'tms-snaps.json'), 'utf8')); } catch { /* new */ }
-    s = { root, gitDir, snaps: Array.isArray(snaps) ? snaps : [], lastAt: 0, checked: false, running: null, waiting: null, cost: 0, slowUntil: 0 };
+    let ghosts: string[] = [];
+    try { ghosts = JSON.parse(fs.readFileSync(path.join(gitDir, 'tms-ghosts.json'), 'utf8')); } catch { /* none */ }
+    s = { root, gitDir, snaps: Array.isArray(snaps) ? snaps : [], lastAt: 0, checked: false, running: null, waiting: null, cost: 0, slowUntil: 0,
+      ghosts: new Set(Array.isArray(ghosts) ? ghosts : []) };
     const home = path.resolve(os.homedir());
     if (root === home || root === path.parse(root).root) s.disabled = 'not-a-project';
     this.stores.set(root, s);
@@ -104,11 +125,50 @@ export class Snapshots {
     }
     fs.mkdirSync(path.join(s.gitDir, 'info'), { recursive: true });
     fs.writeFileSync(path.join(s.gitDir, 'info', 'exclude'), EXCLUDE);
+  }
+
+  /**
+   * Bring the store's index up to the folder: every listed file that is on
+   * disk, minus iCloud stubs. False = it did not finish in time.
+   */
+  private async stage(s: Store, timeout: number): Promise<boolean> {
+    const slow = (e: { killed?: boolean; signal?: string }): never | null => { if (e && (e.killed || e.signal)) return null; throw e; };
+    const out = await this.run(['ls-files', '-z', '--others', '--cached', '--exclude-standard'], s, { timeout }).catch(slow);
+    if (out === null) return false;
+    const listed = [...new Set(out.split('\0').filter(Boolean))];
     // Too many files: a snapshot would take too long and fill the disk.
-    const list = await this.run(['ls-files', '-z', '--others', '--cached', '--exclude-standard'], s, { timeout: 30_000 }).catch(() => null);
-    if (list === null) { s.disabled = 'error'; return; }
-    let n = 0; for (let i = 0; i < list.length; i++) if (list.charCodeAt(i) === 0) n++;
-    if (n > MAX_FILES) s.disabled = 'too-big';
+    if (listed.length > MAX_FILES) { s.disabled = 'too-big'; return true; }
+    const inIndex = await this.run(['ls-files', '-z', '--cached'], s, { timeout }).catch(slow);
+    if (inIndex === null) return false;
+    const cached = new Set(inIndex.split('\0').filter(Boolean));
+    const paths: string[] = [];
+    let newGhost = false;
+    for (let i = 0; i < listed.length; i += 256) {
+      const part = listed.slice(i, i + 256);
+      const stats = await Promise.all(part.map((p) => fs.promises.lstat(path.join(s.root, p)).catch(() => null)));
+      part.forEach((p, k) => {
+        const st = stats[k];
+        if (!st) { paths.push(p); return; } // gone: --remove drops it
+        if (isStub(st)) { if (!cached.has(p) && !s.ghosts.has(p)) { s.ghosts.add(p); newGhost = true; } return; }
+        if (st.isFile() || st.isSymbolicLink()) paths.push(p); // not folders (nested repositories)
+      });
+    }
+    if (newGhost) fs.writeFileSync(path.join(s.gitDir, 'tms-ghosts.json'), JSON.stringify([...s.ghosts]));
+    // A path git cannot take (unreadable, odd name) fails the whole call: leave it out and retry.
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        await this.run(['update-index', '--add', '--remove', '-z', '--stdin'], s, { timeout, input: paths.join('\0') });
+        return true;
+      } catch (e) {
+        const err = e as { killed?: boolean; signal?: string; stderr?: string };
+        if (err.killed || err.signal) return false;
+        const bad = /Unable to process path (.+)/.exec(err.stderr || '');
+        const at = bad ? paths.indexOf(bad[1].trim()) : -1;
+        if (at < 0) throw e;
+        paths.splice(at, 1);
+      }
+    }
+    throw new Error('update-index');
   }
 
   /**
@@ -142,9 +202,10 @@ export class Snapshots {
     if (minGapMs && last && Date.now() - s.lastAt < Math.max(minGapMs, s.cost * 10)) return last;
     const at = Date.now();
     try {
-      // A file that cannot be read in time (iCloud downloads on read) stalls git:
-      // then no tree is written — it would be missing files — and the folder rests.
-      const added = await this.run(['add', '-A', '--ignore-errors', '.'], s, { timeout: ADD_TIMEOUT_MS }).then(() => true, (e: { killed?: boolean; signal?: string }) => !(e && (e.killed || e.signal)));
+      // Still too slow (a stub missed, a very slow disk): no tree is written —
+      // it would be missing files — and the folder rests.
+      const added = await this.stage(s, last ? ADD_TIMEOUT_MS : FIRST_TIMEOUT_MS);
+      if (s.disabled) return null;
       if (!added) { s.slowUntil = Date.now() + SLOW_PAUSE_MS; s.lastAt = at; return last; }
       const tree = (await this.run(['write-tree'], s, { timeout: 30_000 })).trim();
       s.lastAt = at;
@@ -174,11 +235,21 @@ export class Snapshots {
   async diff(root: string, a: string, b: string, only?: string, full = false): Promise<FileDiff[]> {
     if (a === b) return [];
     const s = this.store(root);
-    const args = ['diff', '--no-color', '--no-ext-diff', '-M', full ? '-U1000000' : '-U3', a, b];
-    if (only) args.push('--', only);
-    const out = await this.run(args, s, { timeout: 30_000 }).catch(() => '');
-    return parseUnified(out, full ? 20_000 : undefined);
+    const get = async (renames: boolean): Promise<FileDiff[]> => {
+      const args = ['diff', '--no-color', '--no-ext-diff', renames ? '-M' : '--no-renames', full ? '-U1000000' : '-U3', a, b];
+      if (only) args.push('--', only);
+      return parseUnified(await this.run(args, s, { timeout: 30_000 }).catch(() => ''), full ? 20_000 : undefined);
+    };
+    // A ghost that was downloaded in between is not new. Rename detection may
+    // have paired it with a deleted file: then compare without renames.
+    const ghost = (f: FileDiff): boolean => s.ghosts.has(f.path) && (f.status === 'A' || !!f.from);
+    let files = await get(true);
+    if (files.some(ghost)) files = await get(false);
+    return files.filter((f) => !ghost(f));
   }
+
+  /** Whether a project-relative path was skipped as an iCloud stub (its changes may be missing from diffs). */
+  isGhost(root: string, rel: string): boolean { return this.store(root).ghosts.has(rel); }
 }
 
 export const snapshots = new Snapshots();

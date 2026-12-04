@@ -89,6 +89,15 @@ function relFiles(files: FileDiff[] | undefined, root?: string): FileDiff[] {
   return mergePatches((files || []).map((f) => ({ ...f, path: tilde(relPath(f.path, root)) })));
 }
 
+/**
+ * The CLI's own patches for iCloud ghosts (files the snapshots had to skip)
+ * that the snapshot diff does not cover — so an edit to such a file still shows.
+ */
+function ghostPatches(patches: FileDiff[] | undefined, root: string, have: FileDiff[]): FileDiff[] {
+  const seen = new Set(have.map((f) => f.path));
+  return relFiles(patches, root).filter((f) => !seen.has(f.path) && snapshots.isGhost(root, f.path));
+}
+
 export async function readAnswers(sessionId: string, shellPid: number): Promise<ReaderResult> {
   try {
     const det = detectCli(await listProcessesWithArgs(), shellPid);
@@ -121,7 +130,8 @@ export async function readAnswers(sessionId: string, shellPid: number): Promise<
       const a = root && start ? snapshots.before(root, start) : null;
       const b = root ? (end === Infinity ? now : snapshots.before(root, end)) : null;
       if (root && a && b) {
-        out.changes = { source: 'snapshot', ref: a.tree + '..' + b.tree, files: await snapshots.diff(root, a.tree, b.tree) };
+        const files = await snapshots.diff(root, a.tree, b.tree);
+        out.changes = { source: 'snapshot', ref: a.tree + '..' + b.tree, files: files.concat(ghostPatches(r.patches, root, files)) };
       } else {
         out.changes = { source: 'cli', files: relFiles(r.patches, root) };
       }
@@ -130,7 +140,10 @@ export async function readAnswers(sessionId: string, shellPid: number): Promise<
     if (rounds.length) {
       const first = rounds[0].startAt || rounds[0].at;
       const a = root && first ? snapshots.before(root, first) : null;
-      if (root && a && now) result.session = { source: 'snapshot', ref: a.tree + '..' + now.tree, files: await snapshots.diff(root, a.tree, now.tree) };
+      if (root && a && now) {
+        const files = await snapshots.diff(root, a.tree, now.tree);
+        result.session = { source: 'snapshot', ref: a.tree + '..' + now.tree, files: files.concat(ghostPatches(rounds.flatMap((r) => r.patches || []), root, files)) };
+      }
       else result.session = { source: 'cli', files: relFiles(rounds.flatMap((r) => r.patches || []), root) };
     }
     if (!result.answers.length && !result.open) result.reason = 'empty';
