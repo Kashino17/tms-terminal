@@ -50,3 +50,7 @@ test('SentenceStream: Sprachwechsel bleibt getrennt', () => {
   const s = new SentenceStream();
   assert.deepEqual(s.push('Привет! Da bist du ja! '), ['Привет!', 'Da bist du ja!']);
 });
+
+test('speakable: Emojis werden nicht gesprochen', () => {
+  assert.equal(speakable('Das ist gar nicht so schwer, oder? 😊✨').speech, 'Das ist gar nicht so schwer, oder?');
+});

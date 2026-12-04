@@ -22,6 +22,7 @@ export function speakable(text: string): { speech: string; urls: string[] } {
     .replace(/^\s{0,3}#{1,6}\s+/gm, '')
     .replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, '')
     .replace(/\*\*|__|`+|~~/g, '')
+    .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, '')
     .replace(/\(\s*\)/g, '')
     .replace(/\s+([,.;:!?])/g, '$1')
     .replace(/:\s*(?=[,.;!?]|$)/g, '')
