@@ -7,6 +7,8 @@
 (() => {
   'use strict';
   const BASE = '../rem-live/';
+  // In the app the room is driven by real data (window.RemRoom) instead of the demo script.
+  const LIVE = window.__REM_LIVE === true;
   const $ = (s, r = document) => r.querySelector(s);
   const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -100,13 +102,14 @@
     </footer>
     <div class="rl-demo"><button data-act="demoToggle" aria-label="Pause">${ic('pause', 2.4)}</button><span class="rl-demo__n">1/11</span><button data-act="demoNext" aria-label="Weiter">${ic('next', 2.4)}</button><button data-act="demoRestart" aria-label="Neu starten">${ic('redo', 2.4)}</button><button class="rl-demo__voice" data-act="voice" aria-label="Stimme wählen">${ic('mic', 2.4)} Stimme</button></div>
     <div class="rl-start is-gone"><button class="rl-start__btn" data-act="start">${ic('mic', 2.4)} Mit Rem sprechen</button><p>Demo-Ablauf mit Rems echter Stimme. Ton an! Karten-Knöpfe und der Orb funktionieren, ⏭ springt weiter.</p></div>`;
+  if (LIVE) room.dataset.live = '1';
   document.body.appendChild(room);
 
   const bubble = el('div', 'rl-bubble');
   const toast = el('div', 'rl-toast');
   const endcard = el('div', 'rl-endcard', `<h3>Ende der Demo</h3><p>Rem bleibt im Hintergrund, bis du das Gespräch beendest.</p>
     <button class="rl-btn rl-btn--rem" data-act="back">${ic('rem', 2)} Zurück zu Rem</button><button class="rl-btn" data-act="demoRestart">${ic('redo', 2)} Nochmal</button>`);
-  const fab = el('button', 'rl-fab', `<span class="rl-fab__img"><img alt="" src="${BASE}rem-face.png"></span><span class="rl-fab__label">REM LIVE</span><span class="rl-fab__badge">2</span>`);
+  const fab = el('button', 'rl-fab', `<span class="rl-fab__img"><img alt="" src="${window.__REM_FACE || BASE + 'rem-face.png'}"></span><span class="rl-fab__label">REM LIVE</span><span class="rl-fab__badge">2</span>`);
   fab.setAttribute('aria-label', 'Rem Live öffnen');
   document.body.append(bubble, toast, endcard, fab);
 
@@ -127,10 +130,10 @@
   })();
 
   /* ---------- Zustand ---------- */
-  const STATE_TXT = { listen: 'hört zu', think: 'denkt nach', speak: 'spricht', wait: 'wartet auf dich' };
+  const STATE_TXT = { listen: 'hört zu', think: 'denkt nach', speak: 'spricht', wait: 'wartet auf dich', sleep: 'schläft' };
   function setState(s, txt) {
     room.dataset.state = s; q.stateTxt.textContent = txt || STATE_TXT[s];
-    document.documentElement.style.setProperty('--rl-mood', getComputedStyle(room).getPropertyValue('--rl-' + ({ listen: 'listen', think: 'think', speak: 'speak', wait: 'wait' }[s])));
+    document.documentElement.style.setProperty('--rl-mood', getComputedStyle(room).getPropertyValue('--rl-' + ({ listen: 'listen', think: 'think', speak: 'speak', wait: 'wait', sleep: 'faint' }[s] || 'listen')));
   }
 
   /* ---------- Radar ---------- */
@@ -148,13 +151,15 @@
      Avatar (Live2D)
      ========================================================================== */
   let app = null, model = null, baseH = 1, baseW = 1, frameMode = 'full', hearing = false;
+  /** In the app: the model3.json settings with every file as a blob: URL (the page may not fetch). */
+  let avatarSource = null;
   const lip = { level: 0, target: 0, vowel: [1, 0, 0, 0, 0], vt: 0 };
   const VOWELS = ['ParamA', 'ParamI', 'ParamU', 'ParamE', 'ParamO'];
 
   async function initAvatar() {
     if (!window.PIXI || !PIXI.live2d) return;
     app = new PIXI.Application({ view: q.canvas, backgroundAlpha: 0, antialias: true, resolution: Math.min(window.devicePixelRatio || 1, 2), autoDensity: true, resizeTo: q.ava });
-    model = await PIXI.live2d.Live2DModel.from(BASE + 'models/Mao/Mao.model3.json', { autoInteract: false });
+    model = await PIXI.live2d.Live2DModel.from(avatarSource || BASE + 'models/Mao/Mao.model3.json', { autoInteract: false });
     baseW = model.width; baseH = model.height;
     app.stage.addChild(model);
     model.internalModel.on('beforeModelUpdate', () => {
@@ -829,8 +834,233 @@
     TMSSim.createSession = (script, o) => (script === TMS_DATA.demo.questionScript ? { state: 'idle', on() { return this; }, start() {}, respond() {}, reset() {} } : orig(script, o));
   }
 
+
+  /* ==========================================================================
+     LIVE: the real room. React Native drives it through window.RemRoom; what
+     the user does goes out through window.__remOut(type, payload).
+     ========================================================================== */
+  function installLive() {
+    const out = (type, payload) => { try { window.__remOut && window.__remOut(type, payload || {}); } catch (e) { /* noop */ } };
+    let terms = [];
+    let avatarReady = null;
+    const PALETTE = ['#e8590c', '#1971c2', '#2f9e44', '#9c36b5', '#c2255c', '#0c8599', '#e67700', '#5f3dc4'];
+    const colorOf = (s) => { let h = 0; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return PALETTE[h % PALETTE.length]; };
+    const letterOf = (name) => (String(name).trim()[0] || 'T').toUpperCase();
+    const devTag = (d) => (/win/i.test(d) ? 'WIN' : /mac/i.test(d) ? 'MAC' : String(d || '').slice(0, 6).toUpperCase());
+    const ST = { working: ['arbeitet', 'var(--rl-listen)'], done: ['fertig', 'var(--rl-ok)'], waiting: ['wartet', 'var(--rl-wait)'], asking: ['fragt', 'var(--rl-wait)'], idle: ['ruht', 'var(--rl-faint)'] };
+    const dotSt = { working: 'running', done: 'done', waiting: 'wait', asking: 'ask', idle: 'idle' };
+
+    function radar() {
+      const byDev = {};
+      terms.forEach((t) => { (byDev[t.device] = byDev[t.device] || []).push(t); });
+      q.radar.innerHTML = Object.values(byDev).map((list) => list.map((t) => `<span class="rl-dot" data-k="${esc(t.id)}" data-st="${dotSt[t.state] || 'idle'}" style="--c:${colorOf(t.name)}">${esc(letterOf(t.name))}</span>`).join('')).join('<span class="rl-radar__sep"></span>');
+      const waiting = terms.filter((t) => t.state === 'waiting' || t.state === 'asking').length;
+      $('.rl-fab__badge', fab).textContent = waiting || '';
+      $('.rl-fab__badge', fab).style.display = waiting ? '' : 'none';
+    }
+    function overview(silent) {
+      openPanel('overview', `<span>Terminals</span><small>${terms.length} · ${[...new Set(terms.map((t) => devTag(t.device)))].join(' + ')}</small>`, `<div class="rl-ov">${terms.map((t) => {
+        const [st, col] = ST[t.state] || ST.idle;
+        return `<div class="rl-tl on" data-k="${esc(t.id)}"><span class="rl-dot" data-st="${dotSt[t.state] || 'idle'}" style="--c:${colorOf(t.name)}">${esc(letterOf(t.name))}</span><span class="rl-tl__t"><b>${esc(t.name)}</b><small>${esc(t.prompt ? t.prompt.question : t.line || t.cli || devTag(t.device))}</small></span><span class="rl-tl__st" style="color:${col}">${st}</span></div>`;
+      }).join('') || '<p class="rl-empty">Keine Terminals offen.</p>'}</div>`, '');
+      if (!silent) [...q.pBody.querySelectorAll('.rl-tl')].forEach((p, i) => { p.classList.remove('on'); setTimeout(() => p.classList.add('on'), 60 + i * 70); });
+    }
+    // Overview button in the header and the control bar uses the live list.
+    showOverview = overview; // eslint-disable-line no-func-assign
+
+    /* ---- cards ---- */
+    const byTerminal = new Map();
+    function liveCard(c) {
+      const old = byTerminal.get(c.terminal);
+      if (old && old.isConnected) old.remove();
+      const el_ = document.createElement('div');
+      el_.className = 'rl-card';
+      el_.style.setProperty('--c', colorOf(c.name));
+      const kind = { ok: 'done', wait: 'wait', ask: 'ask', info: 'send' }[c.tagKind] || 'done';
+      let body = '';
+      if (c.done) body = `${c.body ? `<div class="rl-card__body">${esc(c.body)}</div>` : ''}<div class="rl-card__done">${ic('check', 2.6)} ${esc(c.done)}</div>`;
+      else if (c.tagKind === 'wait') body = `<div class="rl-card__body">${c.body ? `<code class="rl-code">${esc(c.body)}</code>` : ''}<div class="rl-why">${ic('alert', 2)}<span>Auto-Approve greift nicht</span></div></div><div class="rl-card__acts"><button class="rl-btn rl-btn--rem" data-yes>${ic('check', 2.4)} Ja drücken</button><button class="rl-btn" data-no>Nein</button></div>`;
+      else if (c.tagKind === 'ask') body = `<div class="rl-card__body"><b>${esc(c.body)}</b></div>${(c.options || []).length ? `<div class="rl-opts">${c.options.map((o, i) => `<div class="rl-opt" data-o="${i + 1}"><i>${i + 1}</i>${esc(o)}</div>`).join('')}</div>` : ''}`;
+      else body = c.body ? `<div class="rl-card__body">${esc(c.body)}</div>` : '';
+      el_.innerHTML = `<div class="rl-card__head"><span class="rl-card__letter">${esc(letterOf(c.name))}</span><span class="rl-card__title">${esc(c.name)} <small>${esc(devTag(c.device))}</small></span><span class="rl-card__tag rl-card__tag--${kind}">${esc(c.tag)}</span></div><div class="rl-card__more">${body}</div>`;
+      el_.addEventListener('click', (e) => {
+        if (e.target.closest('[data-yes]')) { e.target.closest('[data-yes]').classList.add('is-pressed'); out('type', { text: `Ja, drück bei ${c.name} für mich.` }); return; }
+        if (e.target.closest('[data-no]')) { dropCard(el_); return; }
+        const opt = e.target.closest('[data-o]');
+        if (opt) { opt.classList.add('is-sel'); out('type', { text: `Nimm bei ${c.name} Option ${opt.dataset.o}.` }); return; }
+        if (el_.classList.contains('is-mini')) { el_.classList.remove('is-mini'); syncCards(); }
+      });
+      q.cards.prepend(el_);
+      byTerminal.set(c.terminal, el_);
+      while (q.cards.children.length > 4) q.cards.lastElementChild.remove();
+      syncCards();
+      if (c.done) setTimeout(() => dropCard(el_), 9000);
+      if (c.tagKind === 'wait' || c.tagKind === 'ask') { face('worried'); lookAt(el_); setTimeout(() => lookAt(null), 1800); }
+      else if (c.tagKind === 'ok') { face('smile'); }
+      return el_;
+    }
+
+    /* ---- panels ---- */
+    function livePanel(p) {
+      if (!p || p.kind === 'close') { panelKind = null; room.classList.remove('has-panel'); setTimeout(() => fit('full'), 80); return; }
+      if (p.kind === 'overview') return overview();
+      const head = (name, extra = '') => `<span class="rl-card__letter" style="background:${colorOf(name)}">${esc(letterOf(name))}</span><span>${esc(name)}</span>${extra}`;
+      if (p.kind === 'recap') openPanel('recap', head(p.name, '<small>Verlauf</small>'), `<div class="rl-recap"><div class="rl-recap__text">${esc(p.text || 'Kein Verlauf gefunden.')}</div></div>`, '');
+      else if (p.kind === 'terminal') openPanel('term', head(p.name), `<div class="rl-term">${(p.lines || []).map((l) => `<div class="ln">${esc(l) || '&nbsp;'}</div>`).join('')}</div>`, '');
+      else if (p.kind === 'learn') {
+        openPanel('learn', `<span class="rl-chip__fav" style="background:#ff8fc8">${ic('book', 2.4).replace('<svg', '<svg width="11" height="11"')}</span><span>Russisch mit Rem</span>`, `<div class="rl-learn"><div class="rl-flash"><div class="rl-flash__ru">${esc(p.word)}</div><div class="rl-flash__de">${esc(p.meaning)}</div></div></div>`, '');
+        q.mode.hidden = false;
+      }
+      if (p.kind === 'term') setTimeout(() => { q.pBody.scrollTop = q.pBody.scrollHeight; }, 60);
+      lookAt(q.panel); setTimeout(() => lookAt(null), 1500);
+    }
+
+    /* ---- Rem speaks: one piece at a time, mouth from the server's envelope ---- */
+    let turnShown = -1, piece = null;
+    function speakPiece(pc) {
+      if (pc.turn !== turnShown) { turnShown = pc.turn; q.say.innerHTML = ''; }
+      if (!pc.text) return;
+      setState('speak'); fadeYou();
+      const ws = pc.text.split(/\s+/).filter(Boolean);
+      const total = ws.reduce((a, w) => a + w.length + 1, 0) || 1;
+      const secs = (pc.ms || pc.text.length * 65) / 1000;
+      let acc = 0;
+      const words = ws.map((w) => { const a = secs * acc / total; acc += w.length + 1; return { w, a, b: secs * acc / total }; });
+      const holder = document.createElement('span');
+      q.say.appendChild(holder);
+      const spans = [renderWords(holder, words)];
+      q.sub.className = 'rl-sub is-on'; q.sub.innerHTML = '<span class="rl-sub__who">Rem</span><span class="rl-sub__t"></span>';
+      spans.push(renderWords($('.rl-sub__t', q.sub), words));
+      if (piece) cancelAnimationFrame(piece.raf);
+      const me = { raf: 0, t0: pc.startAt || performance.now(), env: pc.envelope || [], secs };
+      piece = me;
+      const tick = () => {
+        if (piece !== me) return;
+        const now = (performance.now() - me.t0) / 1000;
+        const i = Math.floor(now * 50);
+        lip.target = me.env.length ? (me.env[i] || 0) : (now < secs ? 0.5 : 0);
+        spans.forEach((ss) => ss.forEach((s, k) => { s.classList.toggle('on', now >= words[k].a); s.classList.toggle('now', now >= words[k].a && now < words[k].b); }));
+        if (now < secs + 0.3) me.raf = requestAnimationFrame(tick);
+        else { lip.target = 0; spans.forEach((ss) => ss.forEach((s) => { s.classList.add('on'); s.classList.remove('now'); })); }
+      };
+      tick();
+    }
+    function stopPiece() { if (piece) { cancelAnimationFrame(piece.raf); piece = null; } lip.target = 0; }
+
+    /* ---- the user's words while speaking ---- */
+    function liveYou(text, final) {
+      if (!text) { fadeYou(); return; }
+      q.you.hidden = false; q.you.classList.remove('is-gone');
+      const words = text.split(/\s+/).filter(Boolean).map((w) => ({ w }));
+      renderWords(q.youP, words).forEach((s) => s.classList.add('on'));
+      q.sub.className = 'rl-sub is-you is-on'; q.sub.innerHTML = '<span class="rl-sub__who">Du</span><span class="rl-sub__t"></span>';
+      renderWords($('.rl-sub__t', q.sub), words).forEach((s) => s.classList.add('on'));
+      if (final) setState('think');
+    }
+
+    /* ---- verbatim: show the exact words, 3 s to stop them ---- */
+    function liveConfirm(c) {
+      const el_ = liveCard({ terminal: c.target.id, name: c.target.name, device: c.target.device, tag: 'wörtlich', tagKind: 'info', body: '' });
+      el_.querySelector('.rl-card__more').innerHTML = `<div class="rl-verb"><div class="rl-verb__label">${ic('quote', 2.2)} Wörtlich</div><div class="rl-verb__text">${esc(c.text)}</div><div class="rl-verb__bar"><svg class="rl-ring" viewBox="0 0 26 26" style="--t:3s"><circle class="bg" cx="13" cy="13" r="11"/><circle class="fg" cx="13" cy="13" r="11"/></svg><span class="rl-verb__hint">sendet in 3 s …</span><button class="rl-btn" data-stop>${ic('stop', 2)} Stopp</button></div></div>`;
+      el_.classList.add('is-focus'); syncCards();
+      let settled = false;
+      const done = (ok) => {
+        if (settled) return; settled = true; clearTimeout(timer);
+        out('confirm', { id: c.id, ok });
+        el_.classList.remove('is-focus');
+        const bar = el_.querySelector('.rl-verb__bar');
+        if (bar) bar.outerHTML = ok ? `<div class="rl-card__done">${ic('send', 2.2)} Gesendet</div>` : `<div class="rl-card__done">${ic('stop', 2.2)} Gestoppt</div>`;
+        setTimeout(() => dropCard(el_), 6000);
+      };
+      const timer = setTimeout(() => done(true), 3000);
+      el_.querySelector('[data-stop]').addEventListener('click', (e) => { e.stopPropagation(); done(false); });
+    }
+
+    function liveSources(urls) {
+      q.srcs.innerHTML = (urls || []).map((u, i) => {
+        let host = u; try { host = new URL(/^https?:/.test(u) ? u : 'https://' + u).hostname.replace(/^www\./, ''); } catch (e) { /* keep */ }
+        return `<div class="rl-src" data-url="${esc(u)}" style="animation-delay:${i * 70}ms"><span class="rl-chip__fav" style="background:${colorOf(host)}">${esc(host[0] || '?').toUpperCase()}</span><span class="rl-src__t">${esc(host)}<small>${esc(u.replace(/^https?:\/\//, '').slice(0, 60))}</small></span>${ic('ext', 2)}</div>`;
+      }).join('');
+    }
+    q.srcs.addEventListener('click', (e) => { const s = e.target.closest('[data-url]'); if (s) out('openUrl', { url: s.dataset.url }); });
+
+    /* ---- typing instead of speaking ---- */
+    const typeBox = document.createElement('form');
+    typeBox.className = 'rl-type';
+    typeBox.innerHTML = `<input type="text" enterkeyhint="send" placeholder="Schreib Rem etwas …" autocomplete="off"><button class="rl-btn rl-btn--rem" type="submit">${ic('send', 2.2)}</button>`;
+    room.appendChild(typeBox);
+    typeBox.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const inp = typeBox.querySelector('input'); const text = inp.value.trim();
+      if (!text) return;
+      inp.value = ''; typeBox.classList.remove('is-on'); inp.blur();
+      liveYou(text, true); out('type', { text });
+    });
+
+    /* ---- controls ---- */
+    let muted = false;
+    room.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-act]'); if (!b) return;
+      const a = b.dataset.act;
+      if (a === 'orb') { if (room.dataset.state === 'speak' || room.dataset.state === 'think') { stopPiece(); out('stop'); setState('listen'); } else if (muted) { muted = false; const m = $('[data-act="mute"]', room); m.classList.remove('is-off'); m.innerHTML = ic('mic'); out('mic', { muted }); } }
+      else if (a === 'mute') { muted = b.classList.contains('is-off'); out('mic', { muted }); }
+      else if (a === 'kb') { typeBox.classList.toggle('is-on'); if (typeBox.classList.contains('is-on')) typeBox.querySelector('input').focus(); }
+      else if (a === 'min') out('minimize');
+      else if (a === 'end') { liveClose(); out('close'); }
+    }, true);
+
+    function liveOpen() {
+      open();
+      if (avatarReady === null) avatarReady = initAvatar().then(() => { setTimeout(() => fit(panelKind && !isWide() ? 'close' : 'full', true), 30); face('smile'); gesture(3); hearts(4); });
+      else { face('smile'); }
+      if (isWide()) overview(true);
+      out('open');
+    }
+    function liveClose() {
+      stopPiece();
+      room.classList.remove('is-open'); document.body.classList.remove('rl-open', 'rl-bg'); bubble.classList.remove('is-on');
+      q.cards.innerHTML = ''; q.say.innerHTML = ''; q.you.hidden = true; q.mode.hidden = true; q.srcs.innerHTML = '';
+      panelKind = null; room.classList.remove('has-panel', 'has-cards'); q.sub.className = 'rl-sub';
+    }
+    fab.addEventListener('click', (e) => { e.stopImmediatePropagation(); liveOpen(); }, true);
+    bubble.addEventListener('click', (e) => { e.stopImmediatePropagation(); open(); out('open'); }, true);
+
+    window.RemRoom = {
+      open: liveOpen,
+      close: liveClose,
+      minimize,
+      setState: (st) => { if (st !== 'speak') q.think.hidden = st !== 'think'; if (st === 'think') q.thinkTxt.textContent = 'denkt nach …'; setState(st); if (st === 'listen') face('neutral'); if (st === 'sleep') face('calm'); },
+      speak: speakPiece,
+      stop: stopPiece,
+      text: (turn, t) => speakPiece({ turn, text: t, ms: t.length * 60, envelope: [] }),
+      you: liveYou,
+      level: (v) => { if (room.dataset.state !== 'listen') return; room.classList.toggle('is-hearing', v > 0.08); q.orbBars.forEach((b, i) => b.style.setProperty('--h', Math.min(1, v * (0.6 + ((i * 37) % 10) / 12)).toFixed(2))); },
+      card: liveCard,
+      panel: livePanel,
+      sources: liveSources,
+      confirm: liveConfirm,
+      setTerminals: (list) => { terms = Array.isArray(list) ? list : []; radar(); if (panelKind === 'overview') overview(true); },
+      /**
+       * files: path (relative to models/Mao/) → base64. Handed to the loader as File objects
+       * (its own file loader makes the object URLs), so the page never fetches anything.
+       */
+      avatar: (files) => {
+        avatarSource = Object.entries(files).map(([p, b64]) => {
+          const bin = atob(b64); const u8 = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+          const type = /\.png$/.test(p) ? 'image/png' : /\.json$/.test(p) ? 'application/json' : 'application/octet-stream';
+          const f = new File([u8], p.split('/').pop(), { type });
+          Object.defineProperty(f, 'webkitRelativePath', { value: 'Mao/' + p });
+          return f;
+        });
+      },
+    };
+    radar();
+  }
+
   /* ---------- Start der Seite: echte App entsperrt, Terminals offen ---------- */
   window.RemLive = { open: enter, minimize, step: (i) => { resetScene(); runFrom(i); }, skip, get stepIdx() { return stepIdx; }, get model() { return model; }, fit };
+  if (LIVE) { installLive(); return; }
   setTimeout(() => {
     try { window.unlockApp && unlockApp(); window.goToTerminals && goToTerminals(); window.setDockPage && setDockPage('term'); } catch (e) { /* noop */ }
     initAvatar().then(() => { renderRadar(); if (/[?&]room=1/.test(location.search)) { open(); q.start.classList.remove('is-gone'); } });
