@@ -1,0 +1,93 @@
+/**
+ * Text helpers for Rem Live: what may be spoken, in which language, and the
+ * exact words that go to a terminal.
+ */
+import { ABBREVIATIONS, cutLong, MAX_SENTENCE } from '../voice/sentences';
+
+const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>()\]]+/gi;
+const MD_LINK_RE = /\[([^\]]*)\]\(([^)\s]+)\)/g;
+
+/** Rem never reads out a link: the text loses it, the caller shows it as a source card. */
+export function speakable(text: string): { speech: string; urls: string[] } {
+  const urls: string[] = [];
+  // One pass over both forms keeps the links in the order they were written.
+  const ANY_LINK = new RegExp(`${MD_LINK_RE.source}|${URL_RE.source}`, 'gi');
+  let s = text.replace(ANY_LINK, (whole: string, label?: string, url?: string) => {
+    if (url !== undefined) { urls.push(url); return label ?? ''; }
+    const clean = whole.replace(/[.,;:!?]+$/, '');
+    urls.push(clean);
+    return whole.slice(clean.length);
+  });
+  s = s
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s*(?:[-*•]|\d+[.)])\s+/gm, '')
+    .replace(/\*\*|__|`+|~~/g, '')
+    .replace(/\(\s*\)/g, '')
+    .replace(/\s+([,.;:!?])/g, '$1')
+    .replace(/:\s*(?=[,.;!?]|$)/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return { speech: s, urls };
+}
+
+/** Cyrillic for most of the letters → spoken in Russian. */
+export function langOf(sentence: string): 'german' | 'russian' {
+  const letters = sentence.match(/\p{L}/gu) ?? [];
+  if (!letters.length) return 'german';
+  const cyr = letters.filter((c) => /\p{Script=Cyrillic}/u.test(c)).length;
+  return cyr / letters.length > 0.5 ? 'russian' : 'german';
+}
+
+const norm = (w: string): string => w.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+
+/**
+ * The user's own words from `fromWord` on — never anything the model wrote.
+ * `fromWord` may be one or a few words; it must occur exactly once.
+ */
+export function verbatimSlice(utterance: string, fromWord: string): string | null {
+  const want = fromWord.split(/\s+/).map(norm).filter(Boolean);
+  if (!want.length) return null;
+  const words: Array<{ w: string; at: number }> = [];
+  const re = /\S+/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(utterance))) words.push({ w: norm(m[0]), at: m.index });
+  const hits: number[] = [];
+  for (let i = 0; i + want.length <= words.length; i++) {
+    if (want.every((w, k) => words[i + k].w === w)) hits.push(words[i].at);
+  }
+  if (hits.length !== 1) return null;
+  const out = utterance.slice(hits[0]).trim();
+  return out || null;
+}
+
+/** Cuts a streamed answer into sentences the moment each one is complete. */
+export class SentenceStream {
+  private buf = '';
+
+  push(delta: string): string[] {
+    this.buf += delta;
+    const out: string[] = [];
+    const re = /[.!?…]+["”“)\]]?\s+/g;
+    let m: RegExpExecArray | null;
+    let start = 0;
+    while ((m = re.exec(this.buf))) {
+      if (m[0].trimEnd().startsWith('.') && !/[!?…]/.test(m[0])) {
+        const word = (this.buf.slice(start, m.index).match(/([A-Za-zÄÖÜäöüß]+|\d+)$/) || ['', ''])[1];
+        if (/^\d+$/.test(word) || ABBREVIATIONS.has(word.toLowerCase())) continue;
+      }
+      const sentence = this.buf.slice(start, m.index + m[0].length).replace(/\s+/g, ' ').trim();
+      if (sentence) out.push(...this.cut(sentence));
+      start = m.index + m[0].length;
+    }
+    this.buf = this.buf.slice(start);
+    return out;
+  }
+
+  flush(): string[] {
+    const rest = this.buf.replace(/\s+/g, ' ').trim();
+    this.buf = '';
+    return rest ? this.cut(rest) : [];
+  }
+
+  private cut(s: string): string[] { return s.length > MAX_SENTENCE ? cutLong(s) : [s]; }
+}

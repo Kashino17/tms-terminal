@@ -9,9 +9,9 @@ export const MAX_SENTENCE = 240;
 const MIN_SENTENCE = 28;
 
 /** A full stop after these does not end a sentence. */
-const ABBREVIATIONS = new Set(['z', 'b', 'd', 'h', 'u', 'a', 'ca', 'bzw', 'nr', 'vgl', 'ggf', 'evtl', 'inkl', 'usw', 'etc', 'min', 'std', 'sek', 'max', 'mind', 'vs', 'dr', 'e', 'g', 'i']);
+export const ABBREVIATIONS = new Set(['z', 'b', 'd', 'h', 'u', 'a', 'ca', 'bzw', 'nr', 'vgl', 'ggf', 'evtl', 'inkl', 'usw', 'etc', 'min', 'std', 'sek', 'max', 'mind', 'vs', 'dr', 'e', 'g', 'i']);
 
-function cutLong(s: string): string[] {
+export function cutLong(s: string): string[] {
   const out: string[] = [];
   let rest = s;
   while (rest.length > MAX_SENTENCE) {
