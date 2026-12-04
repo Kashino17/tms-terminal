@@ -2,7 +2,7 @@
   "expo": {
     "name": "TMS Terminal",
     "slug": "tms-terminal",
-    "version": "1.160.0",
+    "version": "1.161.0",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -11,15 +11,15 @@
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/icon.png",
-        "backgroundColor": "#1a1a2e"
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#313C54"
       },
       "package": "com.tms.terminal",
-      "versionCode": 25600
+      "versionCode": 26100
     },
     "ios": {
       "bundleIdentifier": "com.tms.terminal",
-      "buildNumber": "1.156.0",
+      "buildNumber": "1.161.0",
       "supportsTablet": true,
       "infoPlist": {
         "NSAppTransportSecurity": {
