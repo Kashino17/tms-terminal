@@ -46,6 +46,9 @@
   }
   function detect() {
     if (fv.force) return fv.force;
+    // iPhone: es gibt keine Fold-Formen. Eine durch die Tastatur niedrige Ansicht
+    // darf nie als „geteilt“ gelten (Mond-Knopf, gesperrte Tastatur).
+    if (window.TMS_PLATFORM === 'ios') return 'closed';
     if (!editing()) stableH = window.innerHeight;
     const w = window.innerWidth;
     const sw = screen.width, sh = screen.height;
@@ -70,10 +73,9 @@
     return editing() && vh < stableH - 100;
   }
 
-  // Kompakte Ansicht (flache Einzelkarte) nur noch zugeklappt beim Tippen.
-  window.__compactWanted = function (w, h) {
-    return detect() === 'closed' && h <= 480;
-  };
+  // Kompakte Ansicht (flache Einzelkarte): Nutzer will sie nirgends mehr —
+  // auch nicht beim Tippen. Immer das normale Design, auf jedem Gerät.
+  window.__compactWanted = function () { return false; };
 
   function apply() {
     const m = detect();

@@ -238,16 +238,16 @@ body.no-island { --top-space: calc(var(--safe-top, 0px) + 10px); }
 .card-menu .bm-row > span { flex: 1; white-space: nowrap; }
 .card-menu .bm-list { padding: 2px 4px 6px 22px; display: flex; flex-direction: column; gap: 2px; }
 .card-menu .bm-list[hidden] { display: none; }
-.card-menu .bm-dev { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 10px; background: none; color: var(--text); font-size: 14.5px; text-align: left; }
-.card-menu .bm-dev:active { background: rgba(var(--overlay-rgb, 255,255,255), .10); }
-.card-menu .bm-dev:disabled { opacity: .4; }
-.card-menu .bm-dev__ic { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; flex: none; color: var(--dc); background: color-mix(in srgb, var(--dc) 15%, transparent); }
-.card-menu .bm-dev__ic svg { width: 16px; height: 16px; }
-.card-menu .bm-dev__name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.card-menu .bm-dev small { display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim); font-size: 12px; }
-.card-menu .bm-dev.is-alive small { color: var(--ok, #3ddc84); }
-.card-menu .bm-dev small i { width: 6px; height: 6px; border-radius: 50%; background: var(--ok, #3ddc84); }
-.card-menu .bm-empty { padding: 8px 10px; color: var(--text-dim); font-size: 13px; }
+:is(.card-menu, .term-empty) .bm-dev { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 10px; border: 0; border-radius: 10px; background: none; color: var(--text); font-size: 14.5px; text-align: left; }
+:is(.card-menu, .term-empty) .bm-dev:active { background: rgba(var(--overlay-rgb, 255,255,255), .10); }
+:is(.card-menu, .term-empty) .bm-dev:disabled { opacity: .4; }
+:is(.card-menu, .term-empty) .bm-dev__ic { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center; flex: none; color: var(--dc); background: color-mix(in srgb, var(--dc) 15%, transparent); }
+:is(.card-menu, .term-empty) .bm-dev__ic svg { width: 16px; height: 16px; }
+:is(.card-menu, .term-empty) .bm-dev__name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+:is(.card-menu, .term-empty) .bm-dev small { display: inline-flex; align-items: center; gap: 5px; color: var(--text-dim); font-size: 12px; }
+:is(.card-menu, .term-empty) .bm-dev.is-alive small { color: var(--ok, #3ddc84); }
+:is(.card-menu, .term-empty) .bm-dev small i { width: 6px; height: 6px; border-radius: 50%; background: var(--ok, #3ddc84); }
+:is(.card-menu, .term-empty) .bm-empty { padding: 8px 10px; color: var(--text-dim); font-size: 13px; }
 
 /* ── Fernzugriff läuft: ruhiger grüner Ring um ⋮ (nicht im Splitscreen).
    Gepulst wird nur EINMAL, wenn man vom Fernzugriff zurückkommt
@@ -313,3 +313,13 @@ body:has(section[data-screen="servers"]:not([hidden])) .upd--bar { display: none
 .upd-prog { position: absolute; left: 0; bottom: 0; height: 2px; width: var(--p, 0%); background: var(--accent, #8ab4ff); transition: width .25s; }
 .upd-notes { padding: 10px 14px 12px; border-top: 1px solid var(--flat-line, rgba(255,255,255,.08)); font-size: 13px; line-height: 1.5; color: var(--text); max-height: 38vh; overflow-y: auto; white-space: pre-wrap; }
 .upd-notes small { display: block; margin-bottom: 4px; font: 700 10.5px var(--font-ui); letter-spacing: .08em; text-transform: uppercase; color: var(--text-dim); }
+
+/* Kein Terminal auf diesem Gerät: ohne Karte gibt es kein ⋮-Menü — hier direkt anbieten. */
+.term-empty { position: fixed; left: 0; right: 0; top: var(--top-space, 60px); bottom: var(--bottom-space, 100px);
+  display: flex; align-items: center; justify-content: center; padding: 20px; z-index: 6; pointer-events: none; }
+.term-empty__card { pointer-events: auto; width: min(340px, 100%); padding: 20px 16px 12px; border-radius: 22px;
+  display: flex; flex-direction: column; gap: 4px; text-align: center; }
+.term-empty__card b { font-size: 17px; color: var(--text); }
+.term-empty__card > small { color: var(--text-dim); font-size: 13.5px; margin-bottom: 10px; }
+.term-empty__devs { display: flex; flex-direction: column; gap: 4px; text-align: left; }
+.term-empty .bm-dev { background: rgba(var(--overlay-rgb, 255,255,255), .06); padding: 11px 12px; border-radius: 12px; }

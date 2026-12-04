@@ -220,6 +220,12 @@ export interface ReaderGetMessage {
   type: 'reader:get';
   sessionId: string;
 }
+/** All lines of one file of a diff the reader showed. */
+export interface ReaderFileGetMessage {
+  type: 'reader:file';
+  sessionId: string;
+  payload: { ref: string; path: string };
+}
 
 export interface TerminalRenameMessage {
   type: 'terminal:rename';
@@ -282,6 +288,7 @@ export type ClientMessage =
   | AppStateMessage
   | AttentionMessage
   | ReaderGetMessage
+  | ReaderFileGetMessage
   | SpeechSpeakMessage
   | SpeechPlayedMessage
   | SpeechStopMessage
@@ -436,6 +443,20 @@ export interface TerminalActivityMessage {
     full?: boolean;
   };
 }
+/** Which AI tool runs in a terminal. */
+export type ReaderCli = 'claude' | 'codex' | 'gemini' | 'opencode';
+/** One thing the AI did during a round. */
+export type ReaderStep =
+  | { k: 'say'; text: string; at?: number }
+  | { k: 'read'; path: string; info?: string; at?: number }
+  | { k: 'search'; q: string; info?: string; at?: number }
+  | { k: 'web'; url: string; info?: string; at?: number }
+  | { k: 'run'; cmd: string; exit: number | null; ms?: number; out: string; at?: number }
+  | { k: 'edit' | 'create' | 'delete'; path: string; add?: number; del?: number; at?: number };
+export interface ReaderHunk { old: number; neu: number; gap: number; lines: string[] }
+export interface ReaderFileDiff { path: string; status: 'M' | 'A' | 'D'; hunks: ReaderHunk[]; binary?: boolean; cut?: boolean; from?: string }
+/** Changed files; 'snapshot' = from snapshots of the project folder, 'cli' = the CLI's own record. */
+export interface ReaderChanges { files: ReaderFileDiff[]; source: 'snapshot' | 'cli'; ref?: string }
 export interface ReaderAnswer {
   /** What the user typed for this round; '' when it was not started by typing. */
   prompt: string;
@@ -443,6 +464,9 @@ export interface ReaderAnswer {
   md: string;
   /** ms since epoch, 0 if unknown. */
   at: number;
+  startAt?: number;
+  steps?: ReaderStep[];
+  changes?: ReaderChanges;
 }
 /** Answer to reader:get — newest answer last. */
 export interface ReaderAnswersMessage {
@@ -454,7 +478,25 @@ export interface ReaderAnswersMessage {
     open: boolean;
     /** Why there is nothing to read. */
     reason?: 'no-claude' | 'no-transcript' | 'empty' | 'error';
+    cli?: ReaderCli;
+    /** Everything changed since the first of these rounds. */
+    session?: ReaderChanges;
+    /** Why there are no snapshots ('not-a-project', 'too-big', 'too-slow', 'no-git', 'busy'). */
+    snapshot?: string;
+    /** The project folder; paths are relative to it ('~' = home). */
+    root?: string;
   };
+}
+/** Answer to reader:file — one whole file of a diff (null = not available). */
+export interface ReaderFileMessage {
+  type: 'reader:file';
+  sessionId: string;
+  payload: { ref: string; path: string; file: ReaderFileDiff | null };
+}
+/** Which terminals run an AI tool (null = none any more); full on connect. */
+export interface TerminalCliMessage {
+  type: 'terminal:cli';
+  payload: { clis: Record<string, ReaderCli | null>; full?: boolean };
 }
 
 /** One title changed — broadcast to every connected app (title null = removed). */
@@ -642,6 +684,8 @@ export type ServerMessage =
   | TerminalTitlesMessage
   | TerminalActivityMessage
   | ReaderAnswersMessage
+  | ReaderFileMessage
+  | TerminalCliMessage
   | SpeechAudioMessage
   | SpeechErrorMessage
   | TerminalTitleMessage

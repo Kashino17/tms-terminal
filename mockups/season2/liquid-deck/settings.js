@@ -64,6 +64,9 @@
 
   const ic = (n, sw = 1.8) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n] || ''}</svg>`;
 
+  /** iPhone/iPad: the app sets this before the page loads. */
+  const IOS = () => window.TMS_PLATFORM === 'ios';
+
   // ── Zustand ────────────────────────────────────────────────────────
   // In der App: neutral, bis die App ihre Werte schickt (passiert beim Start).
   const BLANK = { bubble: null, browserBridge: false, persistent: false, appLock: false, lockGrace: 0, version: '', prevVersion: null };
@@ -100,7 +103,7 @@
   /** Erlaubnisse, ohne die der Gebetsruf nicht zuverlässig wie ein Anruf kommt. */
   const ADHAN_PERMS = [
     ['overlay', 'Über anderen Apps einblenden', 'Erscheint entsperrt über jeder App — wie ein Anruf', true],
-    ['fullscreen', 'Vollbild auf dem Sperrbildschirm', 'Ohne das nur als Benachrichtigung', true],
+    ['fullscreen', () => (IOS() ? 'Wecker' : 'Vollbild auf dem Sperrbildschirm'), () => (IOS() ? 'Klingelt auch bei „Stumm“ und über dem Sperrbildschirm' : 'Ohne das nur als Benachrichtigung'), true],
     ['exact', 'Auf die Minute genau', 'Sonst darf Android ein paar Minuten schieben', true],
     ['battery', 'Akku: nicht einschränken', 'Damit Samsung TMS nicht schlafen legt', true],
     ['notifications', 'Benachrichtigungen', 'Für den Gebetsruf über dem Sperrbildschirm', true],
@@ -159,8 +162,8 @@
   const CATS = [
     { id: 'diktat', group: 'Arbeiten', name: 'Diktat & Sprache', icon: 'mic', hue: '#a78bfa',
       desc: 'Wörterbuch, Tempo, Bubble in allen Apps',
-      sum: () => { const d = Dict(); return `Bubble ${bubbleState().word.toLowerCase()}` + (d && d.entries ? ` · ${d.entries.length} Begriffe` + (d.speed && d.speed.count ? ` · Ø ${secs(d.speed.medianMs)}` : '') : ''); },
-      alert: () => bubbleState().tone === 'warn' },
+      sum: () => { const d = Dict(); if (IOS()) return d && d.entries ? `${d.entries.length} Begriffe` + (d.speed && d.speed.count ? ` · Ø ${secs(d.speed.medianMs)}` : '') : 'Wörterbuch und Tempo'; return `Bubble ${bubbleState().word.toLowerCase()}` + (d && d.entries ? ` · ${d.entries.length} Begriffe` + (d.speed && d.speed.count ? ` · Ø ${secs(d.speed.medianMs)}` : '') : ''); },
+      alert: () => !IOS() && bubbleState().tone === 'warn' },
     { id: 'terminal', group: 'Arbeiten', name: 'Terminal', icon: 'term', hue: '#34d399',
       desc: 'Login-Links, Schrift',
       sum: () => `Login-Links ${S().browserBridge ? 'aufs Handy' : 'am Rechner'}` },
@@ -190,7 +193,7 @@
       sum: () => `${isLight() ? 'Hell' : 'Dunkel'} · Arbeitsfläche ${cardLook() === 'glass' ? 'Glas' : 'matt'}` },
     { id: 'app', group: 'App & Alltag', name: 'App & Updates', icon: 'info', hue: '#94a3b8',
       desc: 'Version, Updates, Daten',
-      sum: () => { const u = updateInfo(); return u.has ? `Update ${u.latest} bereit` : `Version ${version() || '—'} · aktuell`; },
+      sum: () => { const u = updateInfo(); return u.has ? `Update ${u.latest} bereit` : `Version ${version() || '—'}${IOS() ? '' : ' · aktuell'}`; },
       badge: () => updateInfo().has },
   ];
   const cat = (id) => CATS.find((c) => c.id === id);
@@ -323,7 +326,7 @@
         ${b.lastExitAt ? row('bubble-exit', 'Letzter Abbruch', `${new Date(b.lastExitAt).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' })} ${hhmm(b.lastExitAt)} — ${esc(b.lastExit)}`) : ''}
         ${on ? row('bubble-trace', 'Protokoll kopieren', 'Für die Fehlersuche — danach im Chat einfügen', pill('Kopieren', 'bubble:trace')) : ''}
       </details>`;
-      const tabs = [['words', 'Wörterbuch', 'book'], ['dictation', 'Diktat', 'bolt'], ['bubble', 'Bubble', 'mic']];
+      const tabs = [['words', 'Wörterbuch', 'book'], ['dictation', 'Diktat', 'bolt']].concat(IOS() ? [] : [['bubble', 'Bubble', 'mic']]);
       const body = DW.tab === 'words' ? dwWords() : DW.tab === 'dictation' ? dwDictation() : dwCard('', bub + diag);
       return `<div class="dw"><div class="dw-tabs" role="tablist">${tabs.map(([k, l, i]) => `<button type="button" role="tab" aria-selected="${DW.tab === k}" class="${DW.tab === k ? 'is-on' : ''}" data-st-act="dw:tab:${k}">${ic(i, 2)}<span>${l}</span>${k === 'bubble' && st.tone === 'warn' ? '<i class="st-dot st-dot--warn"></i>' : ''}</button>`).join('')}</div>${body}</div>`;
     },
@@ -355,7 +358,7 @@
         if (a.next) body += row('adhan-next', `Nächster Azān: ${esc(a.next.name)} · ${hhmm(a.next.at)}`,
           a.next.exact ? 'Fest gestellt — klingelt auch, wenn TMS geschlossen ist' : 'Gestellt, kann sich aber um ein paar Minuten verschieben',
           val(a.next.exact ? 'Pünktlich' : 'Ungenau', a.next.exact ? 'ok' : 'warn'));
-        body += row('adhan-wecker', 'Fajr-Wecker', 'Morgengebet spielt sofort laut, ohne Antippen', sw('adhan.wecker', a.wecker));
+        if (!IOS()) body += row('adhan-wecker', 'Fajr-Wecker', 'Morgengebet spielt sofort laut, ohne Antippen', sw('adhan.wecker', a.wecker));
         body += choice('adhan-reciter', 'Rezitator', 'Wer den Azān ruft', 'adhan.reciter', RECITERS, a.reciter,
           (v) => `<span class="st-opt__play" data-st-act="adhan:listen:${v}" role="button" aria-label="Anhören">${ic('play', 2)}</span>`);
         body += row('adhan-test', 'Testen', 'Klingelt in 10 Sekunden — genau wie echt (gern mit gesperrtem Handy)', pill('Test', 'adhan:test'));
@@ -364,10 +367,11 @@
       const perms = a.perms || {};
       const rows = ADHAN_PERMS.filter(([k]) => typeof permOk(perms, k) === 'boolean');
       if (a.enabled && rows.length) {
+        const txt = (v) => (typeof v === 'function' ? v() : v);
         out += section('Damit es zuverlässig klingelt', rows.map(([k, title, desc, req]) => {
           const ok = permOk(perms, k);
-          return row('perm-' + k, title, desc, ok ? val('Erlaubt', 'ok') : pill('Erlauben', 'adhan:perm:' + k, req ? 'warn' : ''), ok || !req ? {} : { tone: 'warn' });
-        }).join(''), 'Einmal einrichten — danach kommt der Gebetsruf wie ein Anruf: über allem, nur mit „Stumm“, „Laut“, Sperr- oder Lautstärketaste zu beenden.');
+          return row('perm-' + k, txt(title), txt(desc), ok ? val('Erlaubt', 'ok') : pill('Erlauben', 'adhan:perm:' + k, req ? 'warn' : ''), ok || !req ? {} : { tone: 'warn' });
+        }).join(''), IOS() ? 'Einmal erlauben — danach klingelt der Gebetsruf wie ein Wecker. TMS muss mindestens alle paar Tage einmal geöffnet werden, damit die nächsten Zeiten gestellt sind.' : 'Einmal einrichten — danach kommt der Gebetsruf wie ein Anruf: über allem, nur mit „Stumm“, „Laut“, Sperr- oder Lautstärketaste zu beenden.');
       }
       const method = a.method && a.method.name ? a.method.name : 'Muslim World League';
       const nx = nextPrayerLine();
@@ -378,7 +382,7 @@
     },
     sicherheit() {
       const s = S();
-      let body = row('app-lock', 'App-Sperre', 'Fingerabdruck oder PIN beim Öffnen', sw('appLock', s.appLock));
+      let body = row('app-lock', 'App-Sperre', IOS() ? 'Face ID oder PIN beim Öffnen' : 'Fingerabdruck oder PIN beim Öffnen', sw('appLock', s.appLock));
       if (s.appLock) {
         body += row('pin', 'PIN ändern', '', '', { tap: 'lock:pin' });
         body += choice('grace', 'Entsperrt bleiben', 'Keine erneute Abfrage innerhalb dieser Zeit', 'lockGrace', GRACE, s.lockGrace);
@@ -397,7 +401,7 @@
     app() {
       const s = S(), u = updateInfo();
       let body = row('version', 'Installiert', '', val(version() ? 'v' + esc(version()) : '—'));
-      body += u.has ? '<div class="st-upd" id="stUpdHost"></div>' : row('update-check', 'Nach Updates suchen', 'Sucht auch von selbst alle 15 Minuten', pill('Suchen', 'update:check'));
+      body += u.has ? '<div class="st-upd" id="stUpdHost"></div>' : IOS() ? row('update-check', 'Updates', 'Neue Versionen kommen auf dem iPhone über den Mac') : row('update-check', 'Nach Updates suchen', 'Sucht auch von selbst alle 15 Minuten', pill('Suchen', 'update:check'));
       if (s.prevVersion) body += row('prev-version', 'Vorherige Version', `${esc(s.prevVersion.version)} · ${esc(s.prevVersion.size)} — falls die neue Probleme macht`, pill('Zurück', 'app:prev'));
       const danger = confirmWipe
         ? `<div class="st-confirm"><b>Wirklich alle Daten löschen?</b><small>Geräte, Einstellungen, Notizen und Zwischenablage auf diesem Handy sind danach weg.</small>
@@ -446,6 +450,7 @@
   const hostEl = () => document.querySelector('[data-screen="settings"]');
 
   function quickCard() {
+    if (IOS()) return ''; // iOS allows no floating button over other apps
     const st = bubbleState(), b = S().bubble || {};
     const live = b.serviceOn && b.bound !== false;
     const act = st.key === 'stopped' ? pill('Beheben', 'bubble:open', 'warn')

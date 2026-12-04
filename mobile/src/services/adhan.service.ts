@@ -1,6 +1,7 @@
 import { Audio } from 'expo-av';
 import { NativeModules, Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
+import { iosTest } from './adhanIos';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const { AdhanModule } = NativeModules;
@@ -180,6 +181,8 @@ export async function scheduleTestAdhan(
       console.warn('[adhan] native alarm failed, falling back:', err);
     }
   }
+
+  if (Platform.OS === 'ios') return iosTest(prayerName, delaySec);
 
   // Fallback: expo-notifications
   const { status } = await Notifications.requestPermissionsAsync();

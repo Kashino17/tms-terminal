@@ -1,7 +1,7 @@
 /**
  * Season 2 dictation — streamed to the server WHILE recording.
  *
- * Android records AAC-ADTS (a stream of self-contained frames), so the growing
+ * The phone records AAC-ADTS (a stream of self-contained frames), so the growing
  * file can be read and uploaded every couple of seconds; the server transcribes
  * ~60s segments in the background and after the stop only the rest is left.
  * Protocol + recovery live in ./dictationClient (unit-tested): byte-offset
@@ -48,21 +48,23 @@ const RECORDING_OPTIONS = {
     bitRate: 96000,
   },
   ios: {
-    extension: '.wav',
+    // Same stream format as Android: AVAudioRecorder picks the container from
+    // the extension, and '.aac' is ADTS. Measured: the file grows about every
+    // 4 s while recording, so the upload keeps pace with the speech.
+    extension: '.aac',
+    outputFormat: 'aac ',
     audioQuality: 96,
     sampleRate: 16000,
     numberOfChannels: 1,
-    bitRate: 256000,
+    bitRate: 48000, // the most Apple's AAC encoder takes at 16 kHz mono
     linearPCMBitDepth: 16,
     linearPCMIsBigEndian: false,
     linearPCMIsFloat: false,
-    outputFormat: 'lpcm',
   },
   web: {},
 } as const;
 
-// iOS writes WAV whose header is only valid once finished — upload at the end.
-const STREAM_FORMAT: 'adts' | 'file' = Platform.OS === 'android' ? 'adts' : 'file';
+const STREAM_FORMAT = 'adts' as const;
 
 const FALLBACK_DICTATION_SESSION_ID = '__dictation__';
 
@@ -71,6 +73,12 @@ interface UseDictationArgs {
   sessionId: string | undefined;
   onText: (text: string) => void;
   onError?: (message: string) => void;
+}
+
+/** iOS only: recording mode routes every sound to the earpiece — switch it off again. */
+async function leaveRecordingMode(): Promise<void> {
+  if (Platform.OS !== 'ios') return;
+  await Audio.setAudioModeAsync({ allowsRecordingIOS: false, playsInSilentModeIOS: true, staysActiveInBackground: false }).catch(() => {});
 }
 
 function newDictationId(): string {
@@ -242,7 +250,10 @@ export function useDictation({ wsService, sessionId, onText, onError }: UseDicta
     if (recording) {
       try {
         await recording.stopAndUnloadAsync();
+        // iOS: leave recording mode, or all sound keeps coming out of the earpiece.
+        await leaveRecordingMode();
       } catch {
+        void leaveRecordingMode();
         // Android throws when the recorder got no audio at all (a quick tap).
         if (!current()) return;
         if (upload) wsService?.send({ type: 'dictation:cancel', payload: { id: upload.id } });
@@ -275,7 +286,8 @@ export function useDictation({ wsService, sessionId, onText, onError }: UseDicta
     try {
       const { granted } = await Audio.requestPermissionsAsync();
       if (!granted) { onErrorRef.current?.('Mikrofon-Berechtigung fehlt'); return; }
-      await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
+      // staysActiveInBackground: on iOS the recording goes on when the app is left or the screen locks.
+      await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true, staysActiveInBackground: true });
       const { recording } = await Audio.Recording.createAsync(RECORDING_OPTIONS as any);
       const uri = recording.getURI();
       if (!uri) { await recording.stopAndUnloadAsync().catch(() => {}); throw new Error('no uri'); }
@@ -285,9 +297,7 @@ export function useDictation({ wsService, sessionId, onText, onError }: UseDicta
       const upload = new DictationUpload(newDictationId(), STREAM_FORMAT, false, makeIO(uri));
       uploadRef.current = upload;
       upload.begin();
-      if (STREAM_FORMAT === 'adts') {
-        pumpTimerRef.current = setInterval(() => { upload.pump().catch(() => {}); }, PUMP_INTERVAL_MS);
-      }
+      pumpTimerRef.current = setInterval(() => { upload.pump().catch(() => {}); }, PUMP_INTERVAL_MS);
       setMicState('recording');
     } catch {
       reset();
@@ -309,7 +319,10 @@ export function useDictation({ wsService, sessionId, onText, onError }: UseDicta
     uploadRef.current = null; // late messages for it are ignored from here on
     stopPump();
     if (upload && !upload.done) wsService?.send({ type: 'dictation:cancel', payload: { id: upload.id } });
-    if (recording) await recording.stopAndUnloadAsync().catch(() => {});
+    if (recording) {
+      await recording.stopAndUnloadAsync().catch(() => {});
+      await leaveRecordingMode();
+    }
     reset();
   }, [wsService, reset, stopPump]);
 

@@ -162,6 +162,10 @@ patch('reader stylesheet', '<link rel="stylesheet" href="reader.css">',
   '<style>' + fs.readFileSync(path.join(MOCKUP_DIR, 'liquid-deck/reader.css'), 'utf8') + '</style>');
 patch('reader controller', '<script src="reader.js"></script>',
   '<script>' + fs.readFileSync(path.join(MOCKUP_DIR, 'liquid-deck/reader.js'), 'utf8') + '</script>');
+patch('verlauf stylesheet', '<link rel="stylesheet" href="verlauf.css">',
+  '<style>' + fs.readFileSync(path.join(MOCKUP_DIR, 'liquid-deck/verlauf.css'), 'utf8') + '</style>');
+patch('verlauf controller', '<script src="verlauf.js"></script>',
+  '<script>' + fs.readFileSync(path.join(MOCKUP_DIR, 'liquid-deck/verlauf.js'), 'utf8') + '</script>');
 // Fold-Ansichten: aufgeklappt zwei Karten, geteilter Bildschirm wie zugeklappt.
 patch('fold stylesheet', '<link rel="stylesheet" href="fold.css">',
   '<style>' + fs.readFileSync(path.join(MOCKUP_DIR, 'liquid-deck/fold.css'), 'utf8') + '</style>');

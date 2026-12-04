@@ -107,7 +107,7 @@
   }
 
   const WHY = {
-    'no-claude': ['Hier läuft kein Claude', 'In diesem Terminal läuft gerade keine Claude-Sitzung, deren Antworten sich lesen ließen.'],
+    'no-claude': ['Hier läuft keine KI', 'In diesem Terminal läuft gerade kein KI-Werkzeug (Claude Code, Codex, Gemini, OpenCode …), dessen Verlauf sich lesen ließe.'],
     'no-transcript': ['Diese Sitzung führt keinen Verlauf', 'Claude wurde hier in einem Terminal gestartet, das noch aus der Zeit vor dem Server-Update stammt. Öffne ein neues Terminal und starte Claude dort — dann lassen sich die Antworten lesen.'],
     empty: ['Noch keine Antwort', 'In dieser Sitzung gibt es noch keine fertige Antwort.'],
     error: ['Nicht geladen', 'Die Antworten konnten nicht geladen werden.'],
@@ -156,7 +156,7 @@
   const body = $('.rd-body'), scroller = $('.rd-scroll');
 
   /** id = Karte; list = Antworten (neueste zuletzt); req zählt Anfragen (späte Antworten verwerfen). */
-  let cur = { id: null, idx: 0, list: [], open: false, req: 0 };
+  let cur = { id: null, idx: 0, list: [], open: false, req: 0, cli: '', res: null };
   let speaking = false;
   let fs = 16.5;
   try { fs = Number(localStorage.getItem('tms-reader-fs')) || 16.5; } catch (_) {}
@@ -207,6 +207,7 @@
     $('[data-rd="older"]').hidden = true; $('[data-rd="newer"]').hidden = true;
     ['toc', 'size', 'copy'].forEach((k) => { $(`[data-rd="${k}"]`).style.visibility = 'hidden'; });
     $('[data-rd="speak"]').hidden = true;
+    if (window.TMSVerlauf) window.TMSVerlauf.bare();
   }
 
   function paint() {
@@ -217,7 +218,9 @@
     ['size', 'copy'].forEach((k) => { $(`[data-rd="${k}"]`).style.visibility = ''; });
     $('[data-rd="speak"]').hidden = !speech();
     const latest = cur.idx === list.length - 1;
-    head([latest ? 'Letzte Antwort' : 'Ältere Antwort', ago(a.at)].filter(Boolean).join(' · '));
+    const cliName = cur.cli && window.__cliInfo ? window.__cliInfo(cur.cli).name : '';
+    head([cliName || (latest ? 'Letzte Antwort' : 'Ältere Antwort'), cliName && !latest ? 'Runde ' + (cur.idx + 1) : '', ago(a.at)].filter(Boolean).join(' · '));
+    el.style.setProperty('--vl-cli', cur.cli && window.__cliInfo ? window.__cliInfo(cur.cli).c : 'var(--accent)');
     // Hinweis, wenn die Sitzung gerade etwas anderes tut als das, was hier steht
     const note = $('.rd-note');
     const waiting = !!s && (s.status === 'waiting' || s.taskState === 'waiting');
@@ -226,8 +229,8 @@
     if (!note.hidden) {
       note.dataset.state = waiting ? 'waiting' : 'working';
       note.querySelector('span').textContent = waiting
-        ? 'Claude wartet auf deine Antwort.'
-        : 'Claude arbeitet gerade weiter' + (s && s.task ? ': ' + s.task : '') + '. Das hier ist die letzte fertige Antwort.';
+        ? (cliName || 'Die KI') + ' wartet auf deine Antwort.'
+        : (cliName || 'Die KI') + ' arbeitet gerade weiter' + (s && s.task ? ': ' + s.task : '') + '. Das hier ist die letzte fertige Antwort.';
     }
     const pr = $('.rd-prompt'); pr.open = false; pr.hidden = !a.prompt;
     pr.querySelector('summary span').textContent = a.prompt;
@@ -248,6 +251,7 @@
     $('[data-rd="newer"]').disabled = latest;
     $('[data-rd="older"]').hidden = $('[data-rd="newer"]').hidden = list.length < 2; // eine Antwort: nichts zu blättern
     scroller.scrollTop = 0;
+    if (window.TMSVerlauf) window.TMSVerlauf.paint(a, cur);
   }
 
   function load(keepIndex) {
@@ -258,10 +262,12 @@
       clearTimeout(timer);
       const list = (res && Array.isArray(res.answers) ? res.answers : []).filter((a) => a && typeof a.md === 'string' && a.md.trim());
       cur.open = !!(res && res.open);
+      cur.cli = (res && res.cli) || '';
+      cur.res = res || null;
       if (!list.length) {
         const why = WHY[(res && res.reason) || 'empty'] || WHY.error;
         cur.list = [];
-        showState(cur.open ? 'Claude arbeitet noch' : why[0], cur.open ? 'Die erste Antwort dieser Sitzung ist noch nicht fertig.' : why[1]);
+        showState(cur.open ? 'Die KI arbeitet noch' : why[0], cur.open ? 'Die erste Antwort dieser Sitzung ist noch nicht fertig.' : why[1]);
         return;
       }
       const atEnd = cur.idx >= cur.list.length - 1;
@@ -273,7 +279,8 @@
 
   function open(id) {
     if (!id) return;
-    cur = { id, idx: 0, list: [], open: false, req: cur.req };
+    cur = { id, idx: 0, list: [], open: false, req: cur.req, cli: '', res: null };
+    if (window.TMSVerlauf) window.TMSVerlauf.reset();
     el.hidden = false;
     document.body.classList.add('reader-open');
     head('');

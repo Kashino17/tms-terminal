@@ -44,7 +44,7 @@ export function voicePaths(home = os.homedir(), root = serverRoot(), env: NodeJS
 
 /**
  * Can this machine read aloud in the cloned voice? Everything must already be
- * there — nothing is installed or downloaded behind the user's back. The app
+ * there (bin/provision.js sets it up once a voice recording exists). The app
  * falls back to the phone's own voice when no device reports this.
  */
 export function voiceAvailable(p: VoicePaths = voicePaths(), platform: NodeJS.Platform = process.platform, ffmpeg: string | null = findFfmpeg()): boolean {

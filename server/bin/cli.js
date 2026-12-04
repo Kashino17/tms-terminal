@@ -159,6 +159,23 @@ function fetchHealth(port, timeoutMs = 2500) {
   });
 }
 
+/**
+ * Fehlt etwas fürs Diktat (Umgebung, Sprachmodell …), wird es im Hintergrund
+ * eingerichtet. Hängt am Start, weil `update` den Server mit dem NEUEN Stand
+ * startet — so greift es nach jedem Update von selbst. Der Server wartet nicht
+ * darauf; sobald alles da ist, bietet er das Diktat von allein an.
+ */
+function provisionInBackground() {
+  if (os.platform() !== 'darwin' || process.env.TMS_NO_PROVISION) return;
+  try {
+    ensureConfigDir();
+    const log = path.join(CONFIG_DIR, 'models.log');
+    const out = fs.openSync(log, 'a');
+    spawn(process.execPath, [path.join(ROOT, 'bin', 'provision.js'), '--background'], { detached: true, stdio: ['ignore', out, out], cwd: ROOT }).unref();
+    fs.closeSync(out);
+  } catch { /* der Server startet trotzdem */ }
+}
+
 function gitOut(args, timeout = 4000) {
   try { return execSync(`git ${args}`, { cwd: ROOT, encoding: 'utf8', timeout, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim(); }
   catch { return ''; }
@@ -572,7 +589,23 @@ async function main() {
       stdio: 'inherit',
       cwd: ROOT,
     });
-    child.on('exit', (code) => process.exit(code ?? 0));
+    child.on('exit', (code) => {
+      // Erst-Einrichtung: Diktat gleich mit einrichten, sichtbar und ohne Nachfrage.
+      if (!code && os.platform() === 'darwin') {
+        console.log('');
+        info('Richte das Diktat ein (lädt beim ersten Mal mehrere Gigabyte) …');
+        require('child_process').spawnSync(process.execPath, [path.join(ROOT, 'bin', 'provision.js')], { stdio: 'inherit' });
+      }
+      process.exit(code ?? 0);
+    });
+    break;
+  }
+
+  // ── tms-terminal models ── Diktat + Vorlesen einrichten / prüfen ────────
+  case 'models':
+  case 'modelle': {
+    const r = require('child_process').spawnSync(process.execPath, [path.join(ROOT, 'bin', 'provision.js')], { stdio: 'inherit' });
+    process.exit(r.status ?? 1);
     break;
   }
 
@@ -585,6 +618,7 @@ async function main() {
 
     ensureBuilt();
     rotateLog(SERVER_LOG);
+    provisionInBackground();
 
     if (background) {
       const out = fs.openSync(SERVER_LOG, 'a');
@@ -779,6 +813,14 @@ async function main() {
     if (ki) ok(`Wächter läuft (PID ${ki.pid}, ${ki.sessions.length} Terminal(s)${ki.serverAttached ? ', Server verbunden' : ', KEIN Server verbunden'})`);
     else if (keeperPidsByName().length) note('Wächter läuft, antwortet aber nicht auf Auskunft (älterer Stand)');
     else if (os.platform() !== 'win32') note('Wächter läuft nicht', 'startet automatisch mit dem Server');
+    // Diktat + Vorlesen
+    if (os.platform() === 'darwin') {
+      const pv = require('./provision.js');
+      const have = pv.inspect();
+      const missing = pv.plan(have);
+      if (!have.supported) note('Diktat geht auf diesem Mac nicht', 'braucht einen Apple-Chip (M1 oder neuer)');
+      else check(missing.length === 0, missing.length === 0 ? `Diktat bereit (${have.model.repo.split('/')[1]})` : `Diktat unvollständig: ${missing.map((m) => pv.LABEL[m]).join(', ')}`, 'einrichten: tms-terminal models');
+    }
     // Remote helper (macOS)
     if (os.platform() === 'darwin') {
       const helper = path.join(ROOT, 'bin', 'tms-remote-helper');

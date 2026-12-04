@@ -13,7 +13,8 @@ import path from 'path';
 
 export function findFfmpeg(): string | null {
   // node may run with a PATH that omits Homebrew.
-  for (const dir of (process.env.PATH ?? '').split(':').concat(['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin'])) {
+  for (const dir of (process.env.PATH ?? '').split(':').concat(['/opt/homebrew/bin', '/usr/local/bin', '/usr/bin',
+    path.join(os.homedir(), '.tms-terminal', 'bin')])) { // set up by bin/provision.js
     if (!dir) continue;
     const p = path.join(dir, 'ffmpeg');
     try { fs.accessSync(p, fs.constants.X_OK); return p; } catch { /* next */ }

@@ -1,0 +1,177 @@
+/* ════════════════════════════════════════════════════════════════════
+   Verlauf & Änderungen — matt wie der Lesemodus, Diff wie VS Code.
+   ════════════════════════════════════════════════════════════════════ */
+:root, [data-theme="dark"] {
+  --vl-add-bg: rgba(46,160,67,.16); --vl-add-mark: rgba(46,160,67,.42); --vl-add-ink: #6fdc8c;
+  --vl-del-bg: rgba(248,81,73,.15); --vl-del-mark: rgba(248,81,73,.42); --vl-del-ink: #ff8b84;
+  --vl-mod-ink: #e3b341;
+  --tk-k: #ff7b72; --tk-s: #a5d6ff; --tk-c: #8b949e; --tk-n: #79c0ff; --tk-t: #ffa657;
+}
+[data-theme="light"] {
+  --vl-add-bg: rgba(26,127,55,.10); --vl-add-mark: rgba(26,127,55,.28); --vl-add-ink: #1a7f37;
+  --vl-del-bg: rgba(207,34,46,.09); --vl-del-mark: rgba(207,34,46,.26); --vl-del-ink: #cf222e;
+  --vl-mod-ink: #9a6700;
+  --tk-k: #cf222e; --tk-s: #0a3069; --tk-c: #6e7781; --tk-n: #0550ae; --tk-t: #953800;
+}
+
+/* ── Reiter ─────────────────────────────────────────────────────────── */
+.vl-tabs { display: none; flex: none; gap: 4px; padding: 6px 10px 8px; background: var(--rd-bg); border-bottom: 1px solid var(--rd-line); }
+#reader.vl-on .vl-tabs { display: flex; }
+.vl-tabs button { flex: 1; min-width: 0; height: 38px; border-radius: 11px; display: flex; align-items: center; justify-content: center; gap: 7px;
+  font: 650 13.5px var(--font-ui); color: var(--text-dim); }
+.vl-tabs button b { min-width: 20px; height: 20px; padding: 0 6px; border-radius: 10px; display: inline-flex; align-items: center; justify-content: center;
+  font: 700 11px var(--font-mono); color: var(--text-dim); background: rgba(var(--overlay-rgb), .08); }
+.vl-tabs button b:empty { display: none; }
+.vl-tabs button.is-on { color: var(--text); background: var(--rd-surface); box-shadow: inset 0 0 0 1px var(--rd-line); }
+.vl-tabs button.is-on b { color: var(--on-accent, #071021); background: var(--accent); }
+/* CLI-Farbe am Titelpunkt */
+#reader.vl-on .rd-title small::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--vl-cli, var(--accent)); vertical-align: 1px; }
+
+/* Welcher Reiter zeigt was */
+.vl-pane, .vl-tail { display: none; }
+#reader:not(.vl-on) .vl-pane { display: none !important; }
+#reader.vl-on[data-tab="answer"] .vl-tail { display: block; }
+#reader.vl-on[data-tab="steps"] .vl-steps { display: block; }
+#reader.vl-on[data-tab="files"] .vl-files { display: block; }
+#reader.vl-on:not([data-tab="answer"]) .rd-body,
+#reader.vl-on:not([data-tab="answer"]) .rd-note,
+#reader.vl-on[data-tab="files"] .rd-prompt { display: none; }
+#reader.vl-on:not([data-tab="answer"]) [data-rd="toc"],
+#reader.vl-on:not([data-tab="answer"]) [data-rd="size"],
+#reader.vl-on:not([data-tab="answer"]) [data-rd="copy"],
+#reader.vl-on:not([data-tab="answer"]) [data-rd="speak"] { visibility: hidden !important; }
+
+/* ── Kurzfassung unter der Antwort ──────────────────────────────────── */
+.vl-tailcard { margin: 22px 0 4px; border-radius: 14px; background: var(--rd-surface); border: 1px solid var(--rd-line); overflow: hidden; }
+.vl-tailcard button { width: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 14px; text-align: left; color: var(--text); }
+.vl-tailcard button + button { border-top: 1px solid var(--rd-line); }
+.vl-tailcard button > svg:first-child { flex: none; width: 20px; height: 20px; color: var(--text-dim); }
+.vl-tailcard button > svg:last-child { flex: none; width: 16px; height: 16px; color: var(--text-dim); }
+.vl-tailcard span { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.vl-tailcard b { font: 650 14.5px var(--font-ui); }
+.vl-tailcard small { font: 500 12.5px var(--font-ui); color: var(--text-dim); }
+.vl-tailcard button:active { background: rgba(var(--overlay-rgb), .06); }
+
+/* Zahlen + / − */
+.vl-add, .vl-del { font: 700 12px var(--font-mono); font-style: normal; }
+.vl-add { color: var(--vl-add-ink); }
+.vl-del { color: var(--vl-del-ink); }
+.vl-add + .vl-del { margin-left: 6px; }
+
+/* ── Verlauf (Zeitleiste) ───────────────────────────────────────────── */
+.vl-time { list-style: none; margin: 0; padding: 0; position: relative; }
+.vl-time::before { content: ''; position: absolute; left: 15px; top: 18px; bottom: 22px; width: 2px; border-radius: 1px; background: var(--rd-line); }
+.vl-step { position: relative; display: flex; gap: 12px; padding: 6px 0; }
+.vl-dot { position: relative; z-index: 1; flex: none; width: 32px; height: 32px; border-radius: 10px; display: flex; align-items: center; justify-content: center;
+  color: var(--text-dim); background: var(--rd-surface); border: 1px solid var(--rd-line); }
+.vl-dot svg { width: 16px; height: 16px; }
+.vl-sbody { flex: 1; min-width: 0; padding-top: 5px; }
+.vl-sline { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.vl-sline b { flex: none; font: 650 13.5px var(--font-ui); color: var(--text); }
+.vl-main { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vl-main code { font: 500 12.5px var(--font-mono); color: var(--text-dim); }
+.vl-sub { margin-top: 2px; font: 500 12px var(--font-ui); color: var(--text-dim); }
+.vl-main.vl-plain { font: 400 13px var(--font-ui); color: var(--text-dim); }
+.vl-meta { flex: none; display: inline-flex; align-items: center; gap: 6px; font: 500 11.5px var(--font-ui); color: var(--text-dim); }
+.vl-meta svg { width: 14px; height: 14px; }
+.vl-exit { font: 700 11px var(--font-mono); padding: 1px 6px; border-radius: 6px; }
+.vl-exit.ok { color: var(--vl-add-ink); background: var(--vl-add-bg); }
+.vl-exit.bad { color: var(--vl-del-ink); background: var(--vl-del-bg); }
+/* Datei-Schritte sind antippbar */
+.vl-step[data-open-file], .vl-step[data-goto] { cursor: pointer; border-radius: 12px; }
+.vl-step[data-open-file]:active, .vl-step[data-goto]:active { background: rgba(var(--overlay-rgb), .05); }
+.vl-step--edit .vl-dot { color: var(--vl-mod-ink); }
+.vl-step--create .vl-dot { color: var(--vl-add-ink); }
+.vl-step--delete .vl-dot { color: var(--vl-del-ink); }
+.vl-step--run .vl-dot { color: var(--accent); }
+.vl-step--answer .vl-dot { color: var(--on-accent, #071021); background: var(--accent); border-color: transparent; }
+/* Zwischenmeldung der KI */
+.vl-step--say .vl-dot { background: transparent; border-style: dashed; }
+.vl-step--say p { margin: 0; padding: 7px 11px; border-radius: 4px 12px 12px 12px; font: 400 13.5px/1.45 var(--font-ui); font-style: italic; color: var(--text-dim); background: rgba(var(--overlay-rgb), .04); }
+/* Ausgabe eines Befehls */
+.vl-out { margin-top: 7px; border-radius: 10px; background: var(--rd-code); border: 1px solid var(--rd-line); overflow: hidden; }
+.vl-out summary { list-style: none; display: flex; align-items: center; gap: 6px; padding: 7px 10px; font: 600 11.5px var(--font-ui); color: var(--text-dim); }
+.vl-out summary::-webkit-details-marker { display: none; }
+.vl-out summary svg { width: 13px; height: 13px; transition: transform .2s; }
+.vl-out[open] summary svg { transform: rotate(90deg); }
+.vl-out pre { margin: 0; padding: 0 10px 10px; font: 500 12px/1.5 var(--font-mono); white-space: pre-wrap; word-break: break-word; color: var(--text); }
+
+/* ── Änderungen (Dateiliste) ────────────────────────────────────────── */
+.vl-scope { display: flex; gap: 4px; padding: 3px; margin: 0 0 14px; border-radius: 12px; background: rgba(var(--overlay-rgb), .05); border: 1px solid var(--rd-line); }
+.vl-scope button { flex: 1; height: 34px; border-radius: 9px; font: 650 13px var(--font-ui); color: var(--text-dim); }
+.vl-scope button.is-on { color: var(--text); background: var(--rd-surface); box-shadow: 0 1px 3px rgba(0,0,0,.2); }
+.vl-sum { display: flex; align-items: baseline; gap: 10px; margin: 0 2px 10px; }
+.vl-sum strong { font: 700 15px var(--font-ui); }
+.vl-groups { border-radius: 14px; background: var(--rd-surface); border: 1px solid var(--rd-line); overflow: hidden; }
+.vl-group + .vl-group { border-top: 1px solid var(--rd-line); }
+.vl-ghead { display: flex; align-items: center; gap: 7px; padding: 10px 14px 4px; font: 600 12px var(--font-mono); color: var(--text-dim); }
+.vl-ghead svg { width: 14px; height: 14px; }
+.vl-file { width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 14px; text-align: left; color: var(--text); }
+.vl-file:active, .vl-file.is-on { background: rgba(var(--accent-rgb), .10); }
+.vl-st { flex: none; width: 20px; height: 20px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; font: 800 11px var(--font-mono); }
+.vl-st--M { color: var(--vl-mod-ink); background: rgba(227,179,65,.14); }
+.vl-st--A { color: var(--vl-add-ink); background: var(--vl-add-bg); }
+.vl-st--D { color: var(--vl-del-ink); background: var(--vl-del-bg); }
+.vl-fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 14px var(--font-mono); }
+.vl-fname.is-gone { text-decoration: line-through; text-decoration-color: rgba(var(--err-rgb), .6); color: var(--text-dim); }
+.vl-rnd { flex: none; font: 600 10.5px var(--font-mono); color: var(--text-dim); padding: 2px 6px; border-radius: 6px; background: rgba(var(--overlay-rgb), .06); }
+.vl-fstat { flex: none; display: inline-flex; align-items: center; gap: 0; }
+.vl-bar { display: inline-flex; gap: 2px; margin-left: 8px; }
+.vl-bar i { width: 6px; height: 6px; border-radius: 1.5px; }
+.vl-bar i.a { background: var(--vl-add-ink); }
+.vl-bar i.d { background: var(--vl-del-ink); }
+.vl-src { display: flex; gap: 9px; align-items: flex-start; margin: 14px 4px 0; font: 500 12px/1.45 var(--font-ui); color: var(--text-dim); }
+.vl-src svg { flex: none; width: 16px; height: 16px; margin-top: 1px; }
+
+/* ── Diff ───────────────────────────────────────────────────────────── */
+.vl-diff { position: absolute; inset: 0; z-index: 8; display: flex; flex-direction: column; background: var(--rd-bg);
+  transform: translateX(100%); transition: transform 240ms cubic-bezier(.2,.8,.2,1); }
+.vl-diff.is-open { transform: none; }
+.vl-diff[hidden] { display: none; }
+.vd-top { flex: none; display: flex; align-items: center; gap: 2px; padding: calc(env(safe-area-inset-top, 0px) + 8px) 6px 8px; border-bottom: 1px solid var(--rd-line); }
+.vd-title { flex: 1; min-width: 0; padding: 0 4px; }
+.vd-title strong { display: block; font: 700 15px var(--font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vd-title small { display: block; margin-top: 1px; font: 500 11.5px var(--font-mono); color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vd-pos { flex: none; min-width: 36px; text-align: center; font: 700 11.5px var(--font-mono); color: var(--text-dim); }
+.vd-top .rd-ic:disabled { opacity: .3; }
+.vd-tools { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--rd-line); }
+.vd-badge { font: 700 11px var(--font-ui); padding: 3px 8px; border-radius: 7px; }
+.vd-badge.vl-st--M { color: var(--vl-mod-ink); }
+.vd-rounds { font: 600 11px var(--font-mono); color: var(--text-dim); }
+.vd-tog { flex: none; height: 32px; padding: 0 10px; border-radius: 9px; display: inline-flex; align-items: center; gap: 6px; font: 650 12px var(--font-ui); color: var(--text-dim);
+  border: 1px solid var(--rd-line); background: var(--rd-surface); }
+.vd-tog svg { width: 15px; height: 15px; }
+.vd-tog.is-on { color: var(--accent); border-color: rgba(var(--accent-rgb), .5); }
+.vd-tog[hidden] { display: none; }
+.vd-scroll { flex: 1; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain; background: var(--rd-code); }
+.vd-code { min-width: max-content; padding: 4px 0 24px; font: 500 12.5px/1.6 var(--font-mono); }
+.vl-diff.is-wrap .vd-code { min-width: 0; }
+.vd-l { display: grid; grid-template-columns: 30px 30px 16px 1fr; align-items: start; }
+.vd-no { padding-right: 6px; text-align: right; font-size: 10.5px; line-height: 20px; color: rgba(var(--text-rgb), .32); user-select: none; -webkit-user-select: none; }
+.vd-m { text-align: center; font-weight: 700; user-select: none; -webkit-user-select: none; }
+.vd-l code { display: block; padding-right: 14px; white-space: pre; font: inherit; }
+.vl-diff.is-wrap .vd-l code { white-space: pre-wrap; word-break: break-word; padding-left: 1.2em; text-indent: -1.2em; }
+.vd-l--add { background: var(--vl-add-bg); }
+.vd-l--add .vd-m { color: var(--vl-add-ink); }
+.vd-l--del { background: var(--vl-del-bg); }
+.vd-l--del .vd-m { color: var(--vl-del-ink); }
+.vd-l mark { color: inherit; border-radius: 3px; padding: 0 1px; }
+.vd-l mark.vl-madd { background: var(--vl-add-mark); }
+.vd-l mark.vl-mdel { background: var(--vl-del-mark); }
+.vd-gap { width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; height: 34px; margin: 2px 0; font: 600 12px var(--font-ui); color: var(--accent);
+  background: rgba(var(--accent-rgb), .07); border-top: 1px dashed rgba(var(--accent-rgb), .25); border-bottom: 1px dashed rgba(var(--accent-rgb), .25); }
+.vd-gap svg { width: 15px; height: 15px; }
+.vd-end { padding: 10px 0 0 76px; font: 500 11px var(--font-ui); color: var(--text-dim); }
+.tk-k { color: var(--tk-k); } .tk-s { color: var(--tk-s); } .tk-c { color: var(--tk-c); font-style: italic; } .tk-n { color: var(--tk-n); } .tk-t { color: var(--tk-t); }
+.vd-bar { flex: none; display: flex; gap: 8px; padding: 9px 10px calc(env(safe-area-inset-bottom, 0px) + 10px); border-top: 1px solid var(--rd-line); background: var(--rd-bg); }
+
+/* Aufgeklappt (Fold innen, Tablet): Liste links, Diff rechts */
+@media (min-width: 700px) {
+  #reader.vl-on[data-tab="files"].vl-diff-open .rd-scroll { margin-right: 58%; }
+  #reader.vl-on[data-tab="files"] .vl-diff { left: 42%; top: var(--vl-top, 108px); bottom: 0; border-left: 1px solid var(--rd-line); transform: none; transition: none; }
+  #reader.vl-on[data-tab="files"] .vl-diff .vd-top { padding-top: 8px; }
+  #reader.vl-on[data-tab="files"] .vl-diff [data-vd="back"] { display: none; }
+  #reader.vl-on[data-tab="files"].vl-diff-open .rd-bar { margin-right: 58%; }
+}
+.vd-gap--off { color: var(--fg-3, #8a8f98); cursor: default; font-weight: 500; }
+.vl-fname small { font-weight: 500; opacity: .6; margin-left: 4px; }

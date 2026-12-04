@@ -229,7 +229,8 @@ export function useDeXUsbMonitor(
 
   // ── iPad / Client Monitor Side (Zero-Touch USB Auto-Discovery) ────────────
   useEffect(() => {
-    if (!ready || Platform.OS !== 'ios') return;
+    // The cable path exists only for an iPad as the Fold's monitor; an iPhone would poll 127.0.0.1:8768 forever.
+    if (!ready || Platform.OS !== 'ios' || !Platform.isPad) return;
     let cancelled = false;
     try { usbRelay?.start(); } catch {}
 

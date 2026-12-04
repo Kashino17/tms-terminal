@@ -7,7 +7,7 @@
  * clipboard, and speaks to the page through window.TMSBridge.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, BackHandler, View, Text, Pressable, StyleSheet, Alert, Modal, TextInput, NativeModules, DeviceEventEmitter, Platform, StatusBar } from 'react-native';
+import { AppState, BackHandler, View, Text, Pressable, StyleSheet, Alert, Modal, TextInput, NativeModules, Platform, StatusBar, Keyboard, Dimensions } from 'react-native';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
@@ -15,6 +15,20 @@ import * as FileSystem from 'expo-file-system';
 import * as WebBrowser from 'expo-web-browser';
 import * as LocalAuthentication from 'expo-local-authentication';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+/**
+ * iPhone-only page fixes (WKWebView behaves unlike Android's WebView):
+ *  - no zoom: iOS zooms into inputs with text under 16px and on double-tap, and the
+ *    page stayed zoomed — input row and ⋮ menus were cut off.
+ *  - taps stay taps: rapid taps became iOS double-tap-zoom / text selection, so the
+ *    triple-tap rename on the read-only name fields never arrived.
+ *  - buttons work while typing: the page cancels pointerdown on buttons so the
+ *    input keeps focus (keyboard stays up). Android still sends the click, iOS
+ *    WebKit drops it — keys bar, arrows, Esc, Send did nothing with the keyboard
+ *    open. Here the click is delivered on pointerup instead, and a native click
+ *    that does follow is swallowed, so it never fires twice.
+ */
+const IOS_PAGE_FIXES = `(function(){function f(){var m=document.querySelector('meta[name=viewport]');if(m)m.content='width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';var s=document.createElement('style');s.textContent='html,body{touch-action:manipulation;-webkit-text-size-adjust:100%}input[readonly],textarea[readonly]{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}';document.head.appendChild(s);}var held=null,sent=null,at=0;window.addEventListener('pointerdown',function(e){var b=e.target.closest&&e.target.closest('button');held=e.defaultPrevented&&b?b:null;});window.addEventListener('pointerup',function(e){var b=e.target.closest&&e.target.closest('button');if(held&&b===held){sent=b;at=Date.now();b.click();}held=null;},true);document.addEventListener('click',function(e){if(e.isTrusted&&sent&&Date.now()-at<700&&e.target.closest&&e.target.closest('button')===sent){e.stopImmediatePropagation();e.preventDefault();sent=null;}},true);if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',f);else f();})();`;
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../types/navigation.types';
 import { useSettingsStore } from '../store/settingsStore';
@@ -25,6 +39,7 @@ import { storageService, getToken } from '../services/storage.service';
 import { consumePendingBrowserBridgeUrl, consumePendingPromptSessionId } from '../services/notifications.service';
 import { checkForUpdate, getCurrentVersion, downloadApk, installApk, canInstallApk, cleanupApks, checkForPreviousVersion, downloadAndInstall, formatSize } from '../services/updater.service';
 import { useLockStore } from '../store/lockStore';
+import { phoneSpeech } from '../services/phoneSpeech';
 import { adhanNativeAvailable, adhanStatus, adhanPermsForPage, openAdhanPermission } from '../services/adhanNative';
 import { clearDurableStorage } from '../services/durableStorage';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -135,6 +150,19 @@ interface Props {
 
 export function SeasonTwoWebRoot({ navigation }: Props) {
   const insets = useSafeAreaInsets();
+  // iOS lays the keyboard OVER the WebView (Android resizes the window). Shrink the
+  // WebView by the keyboard height instead, so the page sees the same resize as on
+  // Android and the input row stays above the keyboard.
+  const [iosKeyboard, setIosKeyboard] = useState(0);
+  useEffect(() => {
+    if (Platform.OS !== 'ios') return;
+    const show = Keyboard.addListener('keyboardWillChangeFrame', (e) => {
+      // Visible keyboard = screen height minus the keyboard's top edge (0 when it slides away).
+      setIosKeyboard(Math.max(0, Dimensions.get('screen').height - e.endCoordinates.screenY));
+    });
+    const hide = Keyboard.addListener('keyboardWillHide', () => setIosKeyboard(0));
+    return () => { show.remove(); hide.remove(); };
+  }, []);
   const webRef = useRef<WebView>(null);
   const [ready, setReady] = useState(false);
   /** Incremented for every fresh page: a reloaded bridge starts without cards. */
@@ -253,10 +281,10 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
   // Lesemodus „Vorlesen": die Sprachausgabe meldet, welches Stück sie gerade
   // spricht und wann sie fertig ist (android: SpeechModule.kt).
   useEffect(() => {
-    const sub = DeviceEventEmitter.addListener('TmsSpeech', (ev) => call('readerSpeech', ev));
+    const off = phoneSpeech.onEvent((ev) => call('readerSpeech', ev));
     return () => {
-      sub.remove();
-      (NativeModules.TmsSpeech as { stop?: () => void } | undefined)?.stop?.();
+      off();
+      phoneSpeech.stop();
     };
   }, [call]);
 
@@ -269,9 +297,8 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
   const dictRelayRef = useRef<ReturnType<typeof createDictRelay> | null>(null);
   const rem = useRef<{ run: RemVoiceRun; dev: string; parts: string[]; german: boolean; heard: boolean; watchdog: ReturnType<typeof setTimeout> | null } | null>(null);
   const speakOnPhone = useCallback((parts: string[], german: boolean) => {
-    const speech = NativeModules.TmsSpeech as { speak?: (parts: string[], german: boolean) => Promise<boolean> } | undefined;
-    if (!speech?.speak) { call('readerSpeech', { error: 'Vorlesen ist auf diesem Gerät nicht verfügbar' }); return; }
-    speech.speak(parts, german).catch((e: { code?: string }) => {
+    if (!phoneSpeech.available) { call('readerSpeech', { error: 'Vorlesen ist auf diesem Gerät nicht verfügbar' }); return; }
+    phoneSpeech.speak(parts, german).catch((e: { code?: string }) => {
       call('readerSpeech', { error: e?.code === 'no_voice'
         ? 'Dem Handy fehlt die Stimme für diese Sprache (Einstellungen › Sprachausgabe)'
         : 'Die Sprachausgabe des Handys ließ sich nicht starten' });
@@ -539,6 +566,21 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
       }
       if (m?.type === 'reader:answers' && m.sessionId) {
         call('readerAnswers', m.sessionId, m.payload);
+        return;
+      }
+      if (m?.type === 'reader:file' && m.sessionId) {
+        call('readerFile', m.sessionId, m.payload);
+        return;
+      }
+      if (m?.type === 'terminal:cli') {
+        // Welches KI-CLI in welchem Terminal läuft (Buch-Knopf auf der Karte).
+        const clis: Record<string, unknown> = { ...(m.payload?.clis ?? {}) };
+        if (m.payload?.full) {
+          for (const [sid, owner] of Object.entries(sessionServer.current)) {
+            if (owner === srvId && !(sid in clis)) clis[sid] = null;
+          }
+        }
+        call('setClis', clis);
         return;
       }
       if (m?.type === 'terminal:title' && m.sessionId) {
@@ -1536,7 +1578,7 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
         const parts = Array.isArray(payload?.parts) ? (payload.parts as unknown[]).filter((x): x is string => typeof x === 'string') : [];
         const german = !!payload?.german;
         stopRem(true);
-        (NativeModules.TmsSpeech as { stop?: () => void } | undefined)?.stop?.();
+        phoneSpeech.stop();
         if (!parts.length) { call('readerSpeech', { done: true }); break; }
         const dev = speechDevRef.current;
         const conn = dev ? getConnection(dev) : null;
@@ -1559,12 +1601,19 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
       }
       case 'reader:speakStop':
         stopRem(true);
-        (NativeModules.TmsSpeech as { stop?: () => void } | undefined)?.stop?.();
+        phoneSpeech.stop();
         break;
 
       case 'reader:get':
         // Lesemodus: die letzten Antworten der Sitzung — vom Gerät, auf dem sie läuft.
         if (payload?.sessionId) connFor(payload.sessionId)?.send({ type: 'reader:get', sessionId: payload.sessionId } as never);
+        break;
+
+      case 'reader:file':
+        // Verlauf & Änderungen: alle Zeilen einer Datei eines Diffs.
+        if (payload?.sessionId) {
+          connFor(payload.sessionId)?.send({ type: 'reader:file', sessionId: payload.sessionId, payload: { ref: String(payload.ref ?? ''), path: String(payload.path ?? '') } } as never);
+        }
         break;
 
       case 'term:focus': {
@@ -1983,7 +2032,7 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
     <View style={[styles.root, dexUsb.dexActive
       // DeX monitor: edge to edge, so the stage gets the iPad's real 4:3 and no side bars.
       ? { paddingTop: 0, paddingBottom: 0 }
-      : { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+      : { paddingTop: insets.top, paddingBottom: Math.max(insets.bottom, iosKeyboard) }]}>
       {Platform.OS === 'ios' ? <StatusBar hidden={dexUsb.dexActive} animated /> : null}
       <WebView
         ref={webRef}
@@ -2005,6 +2054,10 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
         // Freigabe blockiert — der Fernzugriff baute seine Verbindung nicht auf.
         mixedContentMode="always"
         originWhitelist={['*']}
+        injectedJavaScriptBeforeContentLoaded={`window.TMS_PLATFORM=${JSON.stringify(Platform.OS)};${Platform.OS === 'ios' ? IOS_PAGE_FIXES : ''}true;`}
+        // iOS: the page lays itself out inside the safe area we pad — no second inset from WebKit.
+        automaticallyAdjustContentInsets={false}
+        contentInsetAdjustmentBehavior="never"
         javaScriptEnabled
         domStorageEnabled
         // Android skaliert WebView-Text sonst mit der System-Schriftgröße —

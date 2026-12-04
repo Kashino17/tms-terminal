@@ -30,7 +30,7 @@ import { captureSoon } from '../terminal/restore/snapshotter';
 import { ConnectionRateLimiter } from './rate-limiter';
 import { createOutputPacer } from './output.pacer';
 import { createActivityFeed } from './activity.feed';
-import { readAnswers, forgetReader } from '../reader';
+import { readAnswers, forgetReader, readWholeFile, ReaderWatch, useWatch } from '../reader';
 import { startSpeechRun, type SpeechRun } from '../voice/run';
 import { synthesize, voiceAvailable } from '../voice/engine';
 import { browserBridge } from '../browserbridge/browserbridge.manager';
@@ -56,6 +56,17 @@ function broadcastTitle(sessionId: string, title: string | null): void {
     if (sock.readyState === 1) sock.send(data);
   }
 }
+// ── Lesemodus: welches KI-CLI in welchem Terminal laeuft (Buch-Knopf) ────────
+// Der Waechter sieht alle paar Sekunden nach und macht dabei Schnappschuesse
+// des Projektordners, damit jede Runde ihre Aenderungen zeigen kann.
+const readerWatch = new ReaderWatch(() => globalManager.listSessions().map((s) => ({ id: s.id, pid: s.pty.pid, cwd: s.cwd })));
+useWatch(readerWatch);
+readerWatch.onChange((clis) => {
+  const data = JSON.stringify({ type: 'terminal:cli', payload: { clis } } satisfies ServerMessage);
+  for (const sock of liveSockets) if (sock.readyState === 1) sock.send(data);
+});
+readerWatch.start();
+
 // ── Gemeinsame Zwischenablage: jede Aenderung geht an ALLE Apps ──────────────
 clipboardHub.onChange((ev) => {
   const msg: ServerMessage = ev.kind === 'added'
@@ -318,6 +329,7 @@ export function handleConnection(ws: WebSocket, ip: string): void {
   logger.success(`Client connected: ${ip}`);
   liveSockets.add(ws);
   send(ws, { type: 'terminal:titles', payload: { titles: titleStore.all() } });
+  send(ws, { type: 'terminal:cli', payload: { clis: readerWatch.all(), full: true } });
   // Woran jedes Terminal arbeitet: der ganze Stand jetzt, danach nur Wechsel —
   // und gar nichts, solange die App nicht sichtbar ist (activity.feed.ts).
   const activityFeed = createActivityFeed(
@@ -878,6 +890,18 @@ export function handleConnection(ws: WebSocket, ip: string): void {
       return;
     }
 
+    if (msg.type === 'reader:file') {
+      // "Ganze Datei" im Diff: alle Zeilen einer Datei zwischen zwei Schnappschuessen.
+      const sid = msg.sessionId;
+      const ref = String(msg.payload?.ref ?? '');
+      const file = String(msg.payload?.path ?? '');
+      if (!isValidSessionId(sid)) return;
+      void readWholeFile(sid, ref, file).then((diff) => {
+        send(ws, { type: 'reader:file', sessionId: sid, payload: { ref, path: file, file: diff } });
+      });
+      return;
+    }
+
     if (msg.type === 'terminal:titles_get') {
       send(ws, { type: 'terminal:titles', payload: { titles: titleStore.all() } });
       return;
@@ -1237,6 +1261,7 @@ export function handleConnection(ws: WebSocket, ip: string): void {
         // Track user input for auto-approve typing pause + pending input detection
         lastUserInputAt.set(msg.sessionId, Date.now());
         trackPendingInput(msg.sessionId, data);
+        readerWatch.onInput(msg.sessionId, data);
         idleDetector.activity(msg.sessionId);
         resetAutopilotTimer(msg.sessionId);
 

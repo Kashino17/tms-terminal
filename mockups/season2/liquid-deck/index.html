@@ -2297,6 +2297,7 @@
 <link rel="stylesheet" href="bund.css">
 <link rel="stylesheet" href="settings.css">
 <link rel="stylesheet" href="reader.css">
+<link rel="stylesheet" href="verlauf.css">
 <link rel="stylesheet" href="fold.css">
 <style>
   /* ===== Bund (Mockup) ===== */
@@ -2942,6 +2943,7 @@
     // from `tools` so the input cluster's single button reads as "keys",
     // not "wrench/settings".
     keyboard: '<rect x="2.5" y="6" width="19" height="13" rx="2.2"/><path d="M6.5 10h.01M10 10h.01M13.5 10h.01M17 10h.01M6.5 13.5h.01M17 13.5h.01M9.5 14.3h5"/>',
+    kbHide: '<rect x="2.5" y="3" width="19" height="11" rx="2.2"/><path d="M6.5 6.8h.01M10 6.8h.01M13.5 6.8h.01M17 6.8h.01M9.5 10.4h5M9 18l3 3 3-3"/>',
     cursorpad: '<path d="M12 3.5v17M3.5 12h17"/><path d="m9.5 6 2.5-2.5L14.5 6M9.5 18l2.5 2.5 2.5-2.5M6 9.5 3.5 12 6 14.5M18 9.5l2.5 2.5-2.5 2.5"/>',
     jumpDown: '<path d="m7 7 5 5 5-5M7 13l5 5 5-5"/>',
     copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
@@ -5277,7 +5279,7 @@
       if (html) line.insertAdjacentHTML('beforeend', html);
     });
     document.querySelectorAll(`.term-card[data-id="${id}"] .read-btn`).forEach(b => {
-      b.hidden = !s.taskState;
+      b.hidden = !(s.taskState || s.cli);
       b.classList.toggle('has-new', !!s.answerNew);
     });
     if (window.TMSCompact) window.TMSCompact.sync();
@@ -5297,7 +5299,7 @@
               return srv && window.__devShort ? `<b class="card-dev" style="--dc:${window.__devColor(srv.id)}"><i></i>${escapeHtml(window.__devShort(srv))}</b>` : '';
             })()}<span class="card-folder">${escapeHtml(folderLabel(cs.cwd || ''))}</span>${window.__taskHtml(session)}</span>
           </div>
-          <button class="read-btn${session.answerNew ? ' has-new' : ''}" data-act="read"${session.taskState ? '' : ' hidden'} aria-label="Letzte Antwort lesen" title="Antwort lesen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M8.5 7.5h7M8.5 11h5"/></svg></button>
+          <button class="read-btn${session.answerNew ? ' has-new' : ''}" data-act="read"${session.taskState || session.cli ? '' : ' hidden'} aria-label="Letzte Antwort lesen" title="Antwort lesen"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H20v15H6.5A2.5 2.5 0 0 0 4 20.5z"/><path d="M4 20.5A2.5 2.5 0 0 0 6.5 23H20v-5"/><path d="M8.5 7.5h7M8.5 11h5"/></svg></button>
           <button class="card-menu-btn" data-act="menu" aria-haspopup="menu" aria-expanded="false" aria-label="Terminal-Menü" title="Menü">${icon('dotsV', 18)}</button>
         </div>`;
   }
@@ -5319,6 +5321,7 @@
         <div class="keys-panel glass" data-keys-panel${state.keysPanelOpen ? '' : ' hidden'}>
           <div class="keys-panel__row">
             <div class="keys-panel__keys">
+              ${window.TMS_PLATFORM === 'ios' ? `<button class="tt-key tt-key--icon" data-tt-key="hidekb" aria-label="Tastatur einfahren" title="Tastatur einfahren">${icon('kbHide', 19)}</button>` : ''}
               <button class="tt-key tt-key--danger" data-tt-key="ctrlc" aria-label="Strg+C senden" title="Strg+C">^C</button>
               <button class="tt-key" data-tt-key="esc" aria-label="Escape" title="Esc">Esc</button>
               <button class="tt-key" data-tt-key="tab">Tab</button>
@@ -5373,6 +5376,8 @@
         // ^C und Esc wohnen jetzt hier statt links in der Eingabezeile.
         else if (k === 'ctrlc' || k === 'esc') handleTermKey(k, id);
         else if (k === 'backspace') handleTermKey('backspace', id);
+        // iPhone: die Tastatur hat keinen eigenen Einfahr-Knopf — Fokus weg, Tastatur zu.
+        else if (k === 'hidekb') { const a = document.activeElement; if (a && typeof a.blur === 'function') a.blur(); }
         else if (k === 'clear') clearActiveTerminal(id);
         else if (k === 'touchid') {
           if (typeof window.__tmsBiometricSudo === 'function') window.__tmsBiometricSudo(id);
@@ -5709,9 +5714,17 @@
   function wireTripleTapEdit(el, onTriple) {
     if (!el) return;
     let taps = 0, timer = null, downX = 0, downY = 0, moved = false;
-    el.addEventListener('pointerdown', e => { downX = e.clientX; downY = e.clientY; moved = false; });
+    // iPhone: ein Tipp fokussierte das schreibgeschützte Feld — iOS markierte
+    // dann nur (Kopieren/Einsetzen), und weil das Feld schon Fokus hatte, holte
+    // der dritte Tipp keine Tastatur mehr. Darum hier: im Lesemodus bekommt das
+    // Feld keinen Fokus, die Tipps werden beim Loslassen selbst gezählt.
+    const ios = window.TMS_PLATFORM === 'ios';
+    el.addEventListener('pointerdown', e => {
+      downX = e.clientX; downY = e.clientY; moved = false;
+      if (ios && el.readOnly) e.preventDefault();
+    });
     el.addEventListener('pointermove', e => { if (Math.abs(e.clientX - downX) > 8 || Math.abs(e.clientY - downY) > 8) moved = true; });
-    el.addEventListener('click', e => {
+    el.addEventListener(ios ? 'pointerup' : 'click', e => {
       if (!el.readOnly) return; // already editing — let the tap place the caret
       e.stopPropagation();
       if (moved) { taps = 0; clearTimeout(timer); return; }
@@ -5726,6 +5739,8 @@
   function wireEditableField(input, field, session) {
     if (!input) return;
     wireTripleTapEdit(input, () => {
+      // Hatte das Feld schon (schreibgeschützt) Fokus, öffnet focus() keine Tastatur.
+      if (document.activeElement === input) input.blur();
       input.readOnly = false;
       input.dataset.editing = '1';
       input.focus();
@@ -11274,6 +11289,7 @@
 <script src="bund.js"></script>
 <script src="settings.js"></script>
 <script src="reader.js"></script>
+<script src="verlauf.js"></script>
 <script src="fold.js"></script>
 </body>
 </html>

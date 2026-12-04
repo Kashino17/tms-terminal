@@ -4617,6 +4617,7 @@
   // meldet nur echte Wechsel (terminal:activity). Hier landet das auf der
   // Karte: session.task / session.taskState, gezeichnet von window.__taskHtml.
   var activityOf = {};     // sessionId -> { task, state } — auch für Karten, die es noch nicht gibt
+  var cliOf = {};          // sessionId -> 'claude' | 'codex' | 'gemini' | 'opencode' (terminal:cli)
   function applyActivity(sessionId) {
     var cardId = cardOf(sessionId);
     if (!cardId) return;
@@ -4626,7 +4627,9 @@
     var was = sess.taskState || null;
     var next = a ? a.state : null;
     var task = a ? (a.task || '') : '';
-    if (was === next && (sess.task || '') === task) return;
+    var cli = cliOf[sessionId] || null;
+    if (was === next && (sess.task || '') === task && (sess.cli || null) === cli) return;
+    sess.cli = cli;
     if (was === 'working' && next === 'done') {
       // Eine Antwort ist fertig. Liest der Nutzer gerade genau diese Sitzung,
       // rückt sie nach; war das Terminal nicht vorne, bekommt das Buch einen Punkt.
@@ -4649,6 +4652,14 @@
     });
   };
 
+  // Welches KI-CLI in welchem Terminal läuft: das Buch erscheint auch ohne Titel.
+  window.TMSBridge.setClis = function (clis) {
+    Object.keys(clis || {}).forEach(function (sessionId) {
+      if (clis[sessionId]) cliOf[sessionId] = String(clis[sessionId]); else delete cliOf[sessionId];
+      applyActivity(sessionId);
+    });
+  };
+
   // Lesemodus: die Seite fragt über diese Funktion (liquid-deck/reader.js).
   var readerWaiting = {};  // sessionId -> Rückruf
   window.__readerRequest = function (cardId, cb) {
@@ -4662,6 +4673,24 @@
     if (!cb) return;
     delete readerWaiting[sessionId];
     cb(payload || { answers: [], open: false, reason: 'error' });
+  };
+  // Verlauf & Änderungen: ganze Datei eines Diffs (ausgeblendete Zeilen, „Ganze Datei").
+  var fileWaiting = {};  // sessionId|ref|path -> Rückruf
+  window.__readerFile = function (cardId, ref, path, cb) {
+    var sessionId = byCard[cardId];
+    if (!sessionId || !ref) { cb(null); return; }
+    var key = sessionId + '|' + ref + '|' + path;
+    fileWaiting[key] = cb;
+    setTimeout(function () { if (fileWaiting[key] === cb) { delete fileWaiting[key]; cb(null); } }, 15000);
+    post('reader:file', { sessionId: sessionId, ref: ref, path: path });
+  };
+  window.TMSBridge.readerFile = function (sessionId, payload) {
+    var p = payload || {};
+    var key = sessionId + '|' + p.ref + '|' + p.path;
+    var cb = fileWaiting[key];
+    if (!cb) return;
+    delete fileWaiting[key];
+    cb(p.file || null);
   };
 
   // Vorlesen: die Sprachausgabe des Handys (android: SpeechModule.kt). Die Seite

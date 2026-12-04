@@ -18,8 +18,17 @@ import tempfile
 import numpy as np
 
 CHUNK_DURATION_SECS = 60
-PRIMARY_MODEL_REPO = "mlx-community/whisper-large-v3-mlx"
-FALLBACK_MODEL_REPO = "mlx-community/whisper-large-v3-turbo"
+LARGE_MODEL_REPO = "mlx-community/whisper-large-v3-mlx"
+TURBO_MODEL_REPO = "mlx-community/whisper-large-v3-turbo"
+
+
+def model_for_memory(total_bytes):
+    """Same rule as bin/provision.js: the accurate model, or the light one on a small Mac."""
+    return LARGE_MODEL_REPO if total_bytes >= 15 * 1024 ** 3 else TURBO_MODEL_REPO
+
+
+PRIMARY_MODEL_REPO = model_for_memory(os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES"))
+FALLBACK_MODEL_REPO = TURBO_MODEL_REPO if PRIMARY_MODEL_REPO == LARGE_MODEL_REPO else LARGE_MODEL_REPO
 MODEL_REPO = PRIMARY_MODEL_REPO
 TARGET_RATE = 16000
 
@@ -59,7 +68,10 @@ def resolve_model_path(preferred_repo=PRIMARY_MODEL_REPO):
         from huggingface_hub import snapshot_download
         for repo in (preferred_repo, FALLBACK_MODEL_REPO):
             try:
-                return snapshot_download(repo_id=repo, local_files_only=True)
+                found = snapshot_download(repo_id=repo, local_files_only=True)
+                # An interrupted download leaves a folder without the weights.
+                if any(os.path.exists(os.path.join(found, w)) for w in ("weights.npz", "weights.safetensors")):
+                    return found
             except Exception:
                 continue
         return snapshot_download(repo_id=preferred_repo)
@@ -72,7 +84,8 @@ def _find_ffmpeg():
     found = shutil.which("ffmpeg")
     if found:
         return found
-    for cand in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg"):
+    for cand in ("/opt/homebrew/bin/ffmpeg", "/usr/local/bin/ffmpeg", "/usr/bin/ffmpeg",
+                 os.path.expanduser("~/.tms-terminal/bin/ffmpeg")):
         if os.path.exists(cand):
             return cand
     return None

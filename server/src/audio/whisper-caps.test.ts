@@ -22,3 +22,15 @@ test('Skript + venv-Python auf macOS: Diktat verfügbar', () => {
 test('Windows: nie (mlx gibt es nur auf dem Mac)', () => {
   assert.strictEqual(dictationAvailable(script, py, 'win32'), false);
 });
+
+test('Umgebung wird gerade eingerichtet: noch kein Diktat', () => {
+  const venv = fs.mkdtempSync(path.join(os.tmpdir(), 'caps-venv-'));
+  fs.mkdirSync(path.join(venv, 'bin'));
+  const vpy = path.join(venv, 'bin', 'python3');
+  fs.writeFileSync(vpy, '');
+  fs.writeFileSync(script, '');
+  fs.writeFileSync(path.join(venv, '.unfinished'), '');
+  assert.strictEqual(dictationAvailable(script, vpy, 'darwin'), false);
+  fs.unlinkSync(path.join(venv, '.unfinished'));
+  assert.strictEqual(dictationAvailable(script, vpy, 'darwin'), true);
+});

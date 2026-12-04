@@ -44,7 +44,9 @@ export function dictationAvailable(
   platform: NodeJS.Platform = process.platform,
 ): boolean {
   const fs = require('fs');
-  return platform === 'darwin' && fs.existsSync(script) && fs.existsSync(python);
+  // bin/provision.js leaves this file in the venv until every package is in.
+  const unfinished = path.join(path.dirname(python), '..', '.unfinished');
+  return platform === 'darwin' && fs.existsSync(script) && fs.existsSync(python) && !fs.existsSync(unfinished);
 }
 
 let sidecar: ChildProcess | null = null;
@@ -254,6 +256,8 @@ export async function transcribe(audioBase64: string, options: TranscribeOptions
 // Start the sidecar ahead of the first dictation so model load (and any
 // iCloud re-download of evicted venv files) never eats into a user request.
 export function prewarm(): Promise<void> {
+  // Nothing set up yet (bin/provision.js is at it): a start now would only fail.
+  if (!dictationAvailable()) return Promise.resolve();
   return ensureRunning().catch((err) => {
     logger.warn(`[whisper] Prewarm failed (will retry on first request): ${err.message}`);
   });

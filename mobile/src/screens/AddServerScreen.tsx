@@ -17,6 +17,7 @@ import * as ImagePicker from 'expo-image-picker';
 import * as FileSystem from 'expo-file-system';
 import { useServerStore } from '../store/serverStore';
 import { authService } from '../services/auth.service';
+import { step } from '../services/stepTimeout';
 import { ServerProfile } from '../types/server.types';
 import { colors, fonts } from '../theme';
 import { useResponsive } from '../hooks/useResponsive';
@@ -95,7 +96,7 @@ export function AddServerScreen({ navigation, route }: Props) {
         const dir = `${FileSystem.documentDirectory}avatars/`;
         await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
         const dest = `${dir}${serverId}.jpg`;
-        await FileSystem.copyAsync({ from: avatar, to: dest });
+        await step('Bild kopieren', FileSystem.copyAsync({ from: avatar, to: dest }));
         savedAvatar = dest;
       }
 
@@ -104,13 +105,13 @@ export function AddServerScreen({ navigation, route }: Props) {
         const updates: Partial<ServerProfile> = { name, host, port: portNum, avatar: savedAvatar };
         if (password) {
           // Re-authenticate if password changed
-          const token = await authService.login(host, portNum, password);
+          const token = await step('Anmelden am Server', authService.login(host, portNum, password));
           updates.token = token;
         }
-        await updateServer(existing!.id, updates);
+        await step('Server speichern', updateServer(existing!.id, updates), 30_000);
       } else {
         // New server: authenticate and create
-        const token = await authService.login(host, portNum, password);
+        const token = await step('Anmelden am Server', authService.login(host, portNum, password));
         const server: ServerProfile = {
           id: serverId,
           name,
@@ -120,7 +121,7 @@ export function AddServerScreen({ navigation, route }: Props) {
           createdAt: Date.now(),
           avatar: savedAvatar,
         };
-        await addServer(server);
+        await step('Server speichern', addServer(server), 30_000);
       }
       navigation.goBack();
     } catch (err: unknown) {

@@ -212,10 +212,11 @@
     const base = path.split(t.sep).pop();
     return [['src', 'd'], ['assets', 'd'], [`${base.toLowerCase().replace(/\s+/g, '-')}-notes.md`, 'f', 5 * KB, 2], ['cover.png', 'f', 2.1 * MB, 4], ['index.ts', 'f', 9 * KB, 1]];
   }
-  function fxOpen() {
+  function fxOpen(at) {
     fx.pinDev = null;
     fx.dev = activeSrv().id;
-    // startet auf dem Schreibtisch, merkt sich den Ort pro Gerät
+    // startet auf dem Schreibtisch, merkt sich den Ort pro Gerät — oder genau dort (Lesemodus: „Im Explorer öffnen“)
+    if (at && LIVE()) fx.cwd[fx.dev] = at;
     if (!fx.cwd[fx.dev]) fx.cwd[fx.dev] = LIVE() ? '~/Desktop' : tree().start;
     if (LIVE()) fxLoad(fx.cwd[fx.dev]);
     fx.q = ''; panel.querySelector('.fx2-search input').value = '';
@@ -837,7 +838,7 @@
     // Bilder: bewusst die alte Karte (Kamera + Galerie, Fortschritt darin).
     return false;
   };
-  window.openFilesScreen = function () { fxOpen(); };
+  window.openFilesScreen = function (path) { fxOpen(typeof path === 'string' ? path : null); };
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;
     if (pv.classList.contains('is-on')) return pv.classList.remove('is-on');
@@ -934,6 +935,36 @@
       say(`Fernzugriff auf ${d ? d.name : 'dem Gerät'} beendet`);
     }
   }, true);
+
+  // Kein einziges Terminal (neues Gerät, frisch installiert): ohne Karte gibt es
+  // kein ⋮-Menü und damit keinen Weg zu „Neues Terminal“ — also hier anbieten.
+  const termEmpty = document.createElement('div');
+  termEmpty.id = 'termEmpty';
+  termEmpty.className = 'term-empty';
+  function renderTermEmpty() {
+    const host = document.querySelector('section[data-screen="terminals"]');
+    if (!host) return;
+    const none = !(window.TMS_DATA && TMS_DATA.sessions && TMS_DATA.sessions.length);
+    if (!none) { termEmpty.remove(); return; }
+    const sig = servers().map((d) => d.id + ':' + d.status + ':' + d.name).join('|');
+    if (termEmpty.dataset.sig !== sig || !termEmpty.firstChild) {
+      termEmpty.dataset.sig = sig;
+      termEmpty.innerHTML = `<div class="term-empty__card glass"><b>Noch kein Terminal</b>
+        <small>Öffne ein Terminal auf einem deiner Geräte.</small>
+        <div class="term-empty__devs">${bmList('term')}</div></div>`;
+    }
+    if (termEmpty.parentNode !== host) host.appendChild(termEmpty);
+  }
+  termEmpty.addEventListener('click', (e) => {
+    const b = e.target.closest && e.target.closest('[data-bm="term"]');
+    if (!b || b.disabled) return;
+    window.__newTermServer = b.dataset.srv;
+    try { if (typeof window.addTerminal === 'function') window.addTerminal(); } finally { window.__newTermServer = null; }
+    renderTermEmpty();
+  });
+  window.__renderTermEmpty = renderTermEmpty;
+  renderTermEmpty();
+  setInterval(renderTermEmpty, 800);
 
   // Vom Fernzugriff zurück: der grüne Ring um ⋮ pulsiert EINMAL, danach Ruhe.
   let wasRemote = document.body.classList.contains('remote-focus'), pulseT = 0;

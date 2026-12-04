@@ -6,3 +6,4 @@ dist.old/
 .tsbuildinfo.new
 certs/
 .env
+.tsbuildinfo
