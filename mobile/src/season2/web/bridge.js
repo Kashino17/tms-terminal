@@ -1858,6 +1858,15 @@
 
   // RN → Seite: Modelle, Anhänge, Transkript in die Eingabezeile.
   // ── Diktat-Bubble: Zustand für die Einstellungen (settings.js zeichnet) ──
+  // ── Rem Live: the room (rem-live.js, live mode) talks to React Native ──
+  // Page → RN: every user action in the room as "rem:<type>".
+  window.__remOut = function (type, payload) { post('rem:' + type, payload || {}); };
+  /** RN → page: one call into the room, e.g. remCall('speak', [piece]). */
+  window.TMSBridge.remCall = function (method, args) {
+    var R = window.RemRoom;
+    if (!R || typeof R[method] !== 'function') return;
+    try { R[method].apply(null, args || []); } catch (e) { post('rem:error', { method: method, message: String(e && e.message || e) }); }
+  };
   window.TMSBridge.bubbleStatus = function (st) {
     window.TMS_DATA.settings = window.TMS_DATA.settings || {};
     window.TMS_DATA.settings.bubble = st || null;

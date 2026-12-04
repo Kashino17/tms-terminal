@@ -829,7 +829,7 @@
   window.addEventListener('resize', () => { if (room.classList.contains('is-open')) { placePanel(); fit(panelKind && !isWide() ? 'close' : 'full', true); if (isWide() && !panelKind) showOverview(true); } });
 
   /* ---------- Die App-eigene Rückfrage-Simulation übernimmt hier Rem ---------- */
-  if (window.TMSSim && window.TMS_DATA) {
+  if (!LIVE && window.TMSSim && window.TMS_DATA) {
     const orig = TMSSim.createSession;
     TMSSim.createSession = (script, o) => (script === TMS_DATA.demo.questionScript ? { state: 'idle', on() { return this; }, start() {}, respond() {}, reset() {} } : orig(script, o));
   }
@@ -1009,10 +1009,16 @@
       else if (a === 'end') { liveClose(); out('close'); }
     }, true);
 
+    let wantAvatar = false;
+    function startAvatar() {
+      avatarReady = initAvatar().then(() => { setTimeout(() => fit(panelKind && !isWide() ? 'close' : 'full', true), 30); face('smile'); gesture(3); hearts(4); }).catch((e) => { avatarReady = null; console.error('rem avatar', e); });
+    }
     function liveOpen() {
       open();
-      if (avatarReady === null) avatarReady = initAvatar().then(() => { setTimeout(() => fit(panelKind && !isWide() ? 'close' : 'full', true), 30); face('smile'); gesture(3); hearts(4); });
-      else { face('smile'); }
+      // The avatar files come from React Native on demand (the page may not fetch).
+      if (avatarReady === null && !avatarSource) { wantAvatar = true; out('needAvatar'); }
+      else if (avatarReady === null) startAvatar();
+      else face('smile');
       if (isWide()) overview(true);
       out('open');
     }
@@ -1053,6 +1059,7 @@
           Object.defineProperty(f, 'webkitRelativePath', { value: 'Mao/' + p });
           return f;
         });
+        if (wantAvatar && avatarReady === null) { wantAvatar = false; startAvatar(); }
       },
     };
     radar();

@@ -186,6 +186,18 @@ for (const k of ['XTERM_CSS', 'XTERM_XTERM', 'XTERM_FIT', 'XTERM_WEBLINKS']) {
   if (!xterm[k]) throw new Error(`xtermBundle.ts is missing ${k}`);
 }
 
+// Rem Live: the room from the mockup (live mode, driven by bridge.js) + Live2D runtime.
+const REM_DIR = path.join(MOCKUP_DIR, 'rem-live');
+const remCss = fs.readFileSync(path.join(REM_DIR, 'rem-live.css'), 'utf8');
+const remJs = fs.readFileSync(path.join(REM_DIR, 'rem-live.js'), 'utf8');
+if (!/window\.__REM_LIVE === true/.test(remJs) || !/window\.RemRoom = /.test(remJs)) {
+  throw new Error('rem-live.js: live mode (window.__REM_LIVE / window.RemRoom) fehlt — build-season2-html.js anpassen');
+}
+const remVendor = ['live2dcubismcore.min.js', 'pixi.min.js', 'cubism4.min.js']
+  // "</script>" inside a library would end the inline tag early.
+  .map((f) => fs.readFileSync(path.join(REM_DIR, 'vendor', f), 'utf8').replace(/<\/script/gi, '<\\/script'));
+const remFace = fs.readFileSync(path.join(REM_DIR, 'rem-face.png')).toString('base64');
+
 patch('body end', '</body>', `<style>${xterm.XTERM_CSS}
 /* xterm rendert nichts mehr — es ist nur noch der Emulator, unsichtbar. Wir
    zeichnen die Zeilen selbst in genau die Form, für die die Selektion, die
@@ -247,6 +259,10 @@ patch('body end', '</body>', `<style>${xterm.XTERM_CSS}
 </style>
 <script>${xterm.XTERM_XTERM}</script>
 <script>${xterm.XTERM_FIT}</script>
+<style>${remCss}</style>
+<script>window.__REM_LIVE = true; window.__REM_FACE = 'data:image/png;base64,${remFace}';</script>
+${remVendor.map((js) => `<script>${js}</script>`).join('\n')}
+<script>${remJs}</script>
 <script>${prayerBridgeJs}</script>
 <script>${attentionJs}</script>
 <script>${bridgeJs}</script>
