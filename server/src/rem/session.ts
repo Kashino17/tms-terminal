@@ -13,7 +13,7 @@ import type { RemMemory } from './memory';
 import { systemPrompt, situation } from './persona';
 import type { RemTerminal, RemTermState, TerminalBoard } from './terminals';
 import { normName, likeness } from './terminals';
-import { langOf, langRuns, sayNumbers, SentenceStream, speakable, splitActions, claimsGone, claimsAction, claimsMachine, forwardIntent, echoOfRecent, showIntent, claimsShow } from './text';
+import { langOf, langRuns, sayNumbers, SentenceStream, speakable, splitActions, claimsGone, claimsAction, claimsMachine, forwardIntent, echoOfRecent, showIntent, claimsShow, wantsVerbatim } from './text';
 import { runTool, sendWords, TOOL_SPECS, type RemCard, type RemPanel, type ToolCtx } from './tools';
 
 export const LOOK_AHEAD = 2;
@@ -39,7 +39,7 @@ export type RemOut =
   | { type: 'rem:panel'; payload: RemPanel }
   | { type: 'rem:sources'; payload: { urls: string[] } }
   | { type: 'rem:terminals'; payload: { terminals: RemTerminal[] } }
-  | { type: 'rem:confirm'; payload: { id: string; text: string; target: { id: string; name: string; device: string } } }
+  | { type: 'rem:confirm'; payload: { id: string; text: string; own?: boolean; secs?: number; target: { id: string; name: string; device: string } } }
   /** He talked over her: the phone stops her voice now. */
   | { type: 'rem:interrupt'; payload: { turn: number } };
 
@@ -147,7 +147,7 @@ function eventLine(t: RemTerminal, more: boolean): string {
 }
 
 /** Tools that change something in a terminal. */
-const ACTION_TOOLS = new Set(['approve', 'choose', 'send_words']);
+const ACTION_TOOLS = new Set(['approve', 'choose', 'send_words', 'tell']);
 /** How long Rem's offer stands for a plain "ja". */
 const OFFER_TTL_MS = 3 * 60_000;
 const OFFER_RE = /\b(soll ich|willst du,? dass ich|möchtest du,? dass ich)\b[^?]{0,80}\b(sag\w*|ausricht\w*|weiterleit\w*|schick\w*|send\w*|drück\w*|antwort\w*|bestätig\w*|freigeb\w*|zustimm\w*|loslegen)\b[^?]*\?/i;
@@ -187,6 +187,8 @@ export class RemSession {
   /** She offered to show a terminal; his short yes opens it. */
   private showOffer: { terminal: string; at: number } | null = null;
   private yesToShow: string | null = null;
+  /** For the next turn of his: he said yes to her offer to pass something on (she words it). */
+  private offerNote = '';
   /** What she said lately (for her own voice coming back through the mic). */
   private said: Array<{ at: number; text: string }> = [];
   private offBoard: () => void;
@@ -249,7 +251,8 @@ export class RemSession {
     // and nothing went out (field 05.12.). The countdown on the phone still lets him stop it.
     // A name only when the words really are it ("Truscon die Tests" is not a misheard "Truscon").
     const fw = forwardIntent(t, (n) => this.strictFind(n));
-    if (fw) {
+    // Dictated ("Sag Truscon: …", "Sag ihm, …") goes out as said; "Sag ihm, dass …" she words herself (06.12.).
+    if (fw && !fw.reported && !wantsVerbatim(t)) {
       const target = fw.target === 'focus' ? this.focusTerminal() : fw.target;
       if (target) return this.forward(target, fw.message, t);
     }
@@ -319,7 +322,7 @@ export class RemSession {
     this.log(`[rem] turn ${turn.id}: forward → ${t.name} (${message.length} chars)`);
     void (async () => {
       this.setState('think');
-      const ctx: ToolCtx = { ...this.deps.toolBase, utterance, userSaidYes: true, confirm: (w, target) => this.askConfirm(w, target) };
+      const ctx: ToolCtx = { ...this.deps.toolBase, utterance, userSaidYes: true, confirm: (w, target, own) => this.askConfirm(w, target, own) };
       const press = t.state === 'waiting' && (t.prompt?.kind === 'permission' || t.prompt?.kind === 'confirm') && isShortYes(message);
       const r = press
         ? await runTool({ id: `f${turn.id}`, name: 'approve', args: JSON.stringify({ terminal: t.name }) }, ctx)
@@ -440,8 +443,10 @@ export class RemSession {
     this.log(`[rem] turn ${turn.id} start (${fromUser ? `user, ${text.length} chars` : 'note'}, ${model})`);
 
     turn.heardAt ??= this.nowMs();
-    const note = fromUser ? await this.showFirst(turn, text) : '';
+    let note = fromUser ? await this.showFirst(turn, text) : '';
     if (!live()) return;
+    if (fromUser && this.offerNote && note !== 'done') { note = [note, this.offerNote].filter(Boolean).join('\n\n'); }
+    this.offerNote = '';
     if (note === 'done') { if (fromUser) this.deps.memory.add({ role: 'user', content: text }); return this.finish(turn); }
     const user: ChatMsg = { role: 'user', content: text };
     const now = this.deps.now?.() ?? new Date();
@@ -455,13 +460,15 @@ export class RemSession {
       // What changes (clocks, terminals, their latest state) goes last, in front of his words.
       { role: 'user', content: `${situation(now, this.deps.board.list(), (id) => this.deps.brief?.(id) ?? null)}\n\n${text}${note ? `\n\n${note}` : ''}${cut ? `\n\n${CUT_NOTE}` : ''}` },
     ];
+    const previous = fromUser ? [...this.deps.memory.load()].reverse().find((m) => m.role === 'user')?.content ?? null : null;
     if (fromUser) { this.deps.memory.add(user); turn.userStored = true; }
     const ctx: ToolCtx = {
       ...this.deps.toolBase,
       utterance: fromUser ? text : '',
       userSaidYes: fromUser && YES_RE.test(text),
-      confirm: (words, target) => this.askConfirm(words, target),
+      confirm: (words, target, own) => this.askConfirm(words, target, own),
       focus: this.focusTerminal(),
+      previous,
     };
 
     try {
@@ -494,7 +501,7 @@ export class RemSession {
           // Not a system message: chat templates (Qwen) reject one after the first.
           messages.push({ role: 'user', content: guessed === 'gone'
             ? `(Hinweis vom System, nicht vom Nutzer: Das stimmt nicht – kein Terminal ist weg. Offen und erreichbar sind: ${names || 'keine'}. Nimm das passende Werkzeug (send_words, screen, approve, choose …) mit dem ähnlichsten Namen, statt zu raten. Antworte dem Nutzer neu.)`
-            : `(Hinweis vom System, nicht vom Nutzer: Du hast nichts gesendet oder gedrückt – das geht nur mit einem Werkzeug: send_words (mit dem ersten Wort seiner Nachricht), approve oder choose. Ruf es jetzt auf, oder frag ihn, was genau raus soll. Offene Terminals: ${names || 'keine'}.)` });
+            : `(Hinweis vom System, nicht vom Nutzer: Du hast nichts gesendet oder gedrückt – das geht nur mit einem Werkzeug: tell (deine vollständige Anweisung), send_words (nur wörtlich, wenn er das will), approve oder choose. Ruf es jetzt auf, oder frag ihn, was genau raus soll. Offene Terminals: ${names || 'keine'}.)` });
           continue;
         }
         if (!calls.length) {
@@ -699,17 +706,24 @@ export class RemSession {
 
   private nowMs(): number { return (this.deps.now?.() ?? new Date()).getTime(); }
 
-  /** The user said yes to Rem's offer: press the waiting approval, or send his words (with the countdown). */
+  /** The user said yes to Rem's offer: press the waiting approval, or let her send what she offered. */
   private carryOut(t: RemTerminal, text: string): void {
+    const press = t.state === 'waiting' && (t.prompt?.kind === 'permission' || t.prompt?.kind === 'confirm');
+    if (!press) {
+      // Not his "ja" itself (06.12.: a piece of his sentence went out): what she offered, in full.
+      this.setFocus(t);
+      this.offerNote = `(Vom System: Er hat Ja gesagt zu deinem Angebot für „${t.name}“. Führ es jetzt aus: tell an „${t.name}“ mit der vollständigen Anweisung, die du angeboten hast – mit allem, was er dazu gesagt hat, nicht nur sein „Ja“.)`;
+      this.log(`[rem] yes to the offer → ${t.name}: she words it`);
+      return this.startTurn(text, true);
+    }
     const turn = this.newTurn();
     turn.about = t;
     this.deps.memory.add({ role: 'user', content: text });
     this.log(`[rem] turn ${turn.id}: yes to the offer → ${t.name}`);
     void (async () => {
       this.setState('think');
-      const ctx: ToolCtx = { ...this.deps.toolBase, utterance: text, userSaidYes: true, confirm: (w, target) => this.askConfirm(w, target) };
-      const press = t.state === 'waiting' && (t.prompt?.kind === 'permission' || t.prompt?.kind === 'confirm');
-      const r = await runTool({ id: `y${turn.id}`, name: press ? 'approve' : 'send_words', args: JSON.stringify({ terminal: t.name, from_word: text.split(/\s+/)[0] }) }, ctx);
+      const ctx: ToolCtx = { ...this.deps.toolBase, utterance: text, userSaidYes: true, confirm: (w, target, own) => this.askConfirm(w, target, own) };
+      const r = await runTool({ id: `y${turn.id}`, name: 'approve', args: JSON.stringify({ terminal: t.name }) }, ctx);
       if (this.turn !== turn) return;
       if (r.ui?.card) this.deps.send({ type: 'rem:card', payload: r.ui.card });
       this.sayFallback(turn, ackLine(r.result, t.name));
@@ -717,12 +731,14 @@ export class RemSession {
     })().catch((e) => this.log(`[rem] turn ${turn.id} crashed: ${(e as Error)?.message ?? e}`));
   }
 
-  private askConfirm(text: string, target: RemTerminal): Promise<boolean> {
+  private askConfirm(text: string, target: RemTerminal, own = false): Promise<boolean> {
     const id = `k${++confirmSeq}`;
     this.setState('wait');
-    this.deps.send({ type: 'rem:confirm', payload: { id, text, target: { id: target.id, name: target.name, device: target.device } } });
+    // Her own wording needs reading time before it goes (3 s for his own words he knows).
+    const secs = own ? Math.min(12, Math.max(5, Math.round(4 + text.length / 80))) : 3;
+    this.deps.send({ type: 'rem:confirm', payload: { id, text, own, secs, target: { id: target.id, name: target.name, device: target.device } } });
     return new Promise<boolean>((resolve) => {
-      const timer = setTimeout(() => { this.confirms.delete(id); resolve(false); }, CONFIRM_TIMEOUT_MS);
+      const timer = setTimeout(() => { this.confirms.delete(id); resolve(false); }, CONFIRM_TIMEOUT_MS + secs * 1000);
       this.confirms.set(id, (ok) => { clearTimeout(timer); resolve(ok); });
     });
   }

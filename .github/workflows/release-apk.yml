@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Rem: Das Terminal-Paneel zeigt den ganzen juengsten Verlauf in voller Terminal-Breite (skaliert statt abgeschnitten oder falsch umgebrochen) und oeffnet beim Neuesten. Stumm gilt nur noch fuer einen Besuch: Raum wieder oeffnen = sie hoert wieder zu. Ganzer Verlauf braucht das Mac-Update (tms-terminal update)." \
+            --notes "Rem formuliert Anweisungen an Terminals jetzt selbst und vollstaendig (Karte: Von Rem formuliert, 5 bis 12 s zum Lesen und Stoppen). Woertlich nur bei genau so, woertlich, eins zu eins oder Diktat (Sag Claude: ...). Braucht das Mac-Update (tms-terminal update)." \
             --latest

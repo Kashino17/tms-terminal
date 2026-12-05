@@ -92,6 +92,8 @@ class RemOverlay(
         }
         setPadding(dp(10), dp(8), dp(38), dp(9))
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        // Her own wording can be long: a few lines, the end cut (the room shows it whole).
+        confText.maxLines = 7; confText.ellipsize = android.text.TextUtils.TruncateAt.END
         col.addView(confTo); col.addView(confText, lp(top = 3))
         val track = FrameLayout(ctx).apply {
             background = GradientDrawable().apply { setColor(Color.argb(26, 255, 255, 255)); cornerRadius = dp(2).toFloat() }

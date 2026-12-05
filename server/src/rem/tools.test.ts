@@ -32,7 +32,7 @@ function ctx(over: Partial<ToolCtx> = {}, screen: ScreenView = PERM_SCREEN) {
 const call = (name: string, args: object) => ({ id: 'x', name, args: JSON.stringify(args) });
 
 test('TOOL_SPECS: alle Werkzeuge sind beschrieben — terminals nicht (die Liste steht im Prompt, das Werkzeug kostete eine Runde)', () => {
-  assert.deepEqual(TOOL_SPECS.map((t) => t.function.name).sort(), ['approve', 'choose', 'learn', 'recap', 'screen', 'send_words', 'show']);
+  assert.deepEqual(TOOL_SPECS.map((t) => t.function.name).sort(), ['approve', 'choose', 'learn', 'recap', 'screen', 'send_words', 'show', 'tell']);
 });
 
 test('approve: ohne Ja des Nutzers wird nichts gedrückt', async () => {
@@ -77,15 +77,38 @@ test('send_words: genau die Worte des Nutzers ab dem Startwort', async () => {
   assert.ok(r.ui?.card);
 });
 
-test('send_words: unklares Startwort → nichts senden, nachfragen', async () => {
-  const { c, log } = ctx({ utterance: 'sag game build den test und den build' });
-  const r = await runTool(call('send_words', { terminal: 'Game Build', from_word: 'den' }), c);
+// 06.12.: from a start word the model picked, "Sie halt da wirklich direkt einkaufen." went out.
+test('send_words ohne „wörtlich“ und ohne Diktat → nichts senden, Rem soll selbst formulieren (tell)', async () => {
+  const { c, log } = ctx({ utterance: 'Also ich hätte schon gerne mehr Druck, weil wir wollen, dass sie halt da wirklich direkt einkaufen.' });
+  const r = await runTool(call('send_words', { terminal: 'Game Build', from_word: 'sie' }), c);
   assert.deepEqual(log, []);
-  assert.match(r.result, /Startwort|welche/i);
+  assert.match(r.result, /tell/);
+});
+
+test('send_words: „Schick das genau so rüber“ schickt seine vorige Nachricht ganz', async () => {
+  const { c, log } = ctx({ utterance: 'Schick das genau so rüber.', previous: 'Der Countdown soll echt sein und der Shop nach 24 Stunden offline gehen.' });
+  await runTool(call('send_words', { terminal: 'Game Build', from_word: 'schick' }), c);
+  assert.deepEqual(log, ['paste g1 Der Countdown soll echt sein und der Shop nach 24 Stunden offline gehen.\r']);
+});
+
+test('tell: Rems eigene Anweisung, mit längerem Countdown (own), ohne Anführungszeichen', async () => {
+  const seen: Array<boolean | undefined> = [];
+  const { c, log } = ctx({ utterance: 'ich will mehr druck', confirm: async (_w: string, _t: unknown, own?: boolean) => { seen.push(own); return true; } });
+  const r = await runTool(call('tell', { terminal: 'Game Build', message: '„Bitte mach die Verknappung maximal: echter 24-Stunden-Countdown, danach steigt der Preis.“' }), c);
+  assert.deepEqual(log, ['paste g1 Bitte mach die Verknappung maximal: echter 24-Stunden-Countdown, danach steigt der Preis.\r']);
+  assert.deepEqual(seen, [true]);
+  assert.match(r.result, /deinen Worten/);
+});
+
+test('tell: zu kurz → nichts senden', async () => {
+  const { c, log } = ctx();
+  const r = await runTool(call('tell', { terminal: 'Game Build', message: 'ja' }), c);
+  assert.deepEqual(log, []);
+  assert.match(r.result, /zu kurz/);
 });
 
 test('send_words: Stopp im Countdown → nichts senden', async () => {
-  const { c, log } = ctx({ utterance: 'schick an game build mach schneller', confirm: async () => false });
+  const { c, log } = ctx({ utterance: 'schick an game build genau so: mach schneller', confirm: async () => false });
   await runTool(call('send_words', { terminal: 'Game Build', from_word: 'mach' }), c);
   assert.deepEqual(log, []);
 });
@@ -120,4 +143,10 @@ test('approve, aber keine Freigabe offen und Claude wartet auf eine Antwort → 
   assert.deepEqual(asked, ['Ja, bitte.']);
   assert.deepEqual(log, ['paste r1 Ja, bitte.\r']);
   assert.match(r.result, /gesendet/i);
+});
+
+test('tell bei „genau so“: seine Worte statt ihrer Umformulierung (Probe 06.12.)', async () => {
+  const { c, log } = ctx({ utterance: 'Ja, schick das genau so rüber an Game Build.', previous: 'Der Button soll grün sein und oben rechts stehen, nicht unten.' });
+  await runTool(call('tell', { terminal: 'Game Build', message: 'Ich will den Button grün und oben rechts.' }), c);
+  assert.deepEqual(log, ['paste g1 Der Button soll grün sein und oben rechts stehen, nicht unten.\r']);
 });

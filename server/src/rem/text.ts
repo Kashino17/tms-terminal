@@ -286,7 +286,7 @@ const FW_FILL = new Set(['mal', 'noch', 'auch', 'bitte', 'doch', 'einfach', 'jet
  * target 'focus' = no name, but clearly for the terminal at hand ("Sag ihm …", "Sag, dass …").
  * null = not a forwarding sentence ("Sag mal, wie geht's?", "Sag mir …").
  */
-export function forwardIntent<T>(utterance: string, resolve: (name: string) => T | null): { target: T | 'focus'; message: string } | null {
+export function forwardIntent<T>(utterance: string, resolve: (name: string) => T | null): { target: T | 'focus'; message: string; reported: boolean; sep: string } | null {
   const s = utterance.trim().replace(FW_LEAD, '');
   const v = FW_VERB.exec(s);
   if (!v) return null;
@@ -332,7 +332,42 @@ export function forwardIntent<T>(utterance: string, resolve: (name: string) => T
   message = message.replace(/^[,:;\s]+/, '');
   if (message.replace(/[^\p{L}\p{N}]/gu, '').length < 2) return null;
   message = message.charAt(0).toUpperCase() + message.slice(1);
-  return { target: target ?? 'focus', message };
+  // "Sag ihm, dass …": reported speech — Rem words it herself; "Sag ihm: …" / "Sag ihm, …" is dictated.
+  return { target: target ?? 'focus', message, reported: sep === 'dass' || sep === 'ob', sep };
+}
+
+/** He wants it passed on word for word (06.12.: otherwise Rem words the instruction herself). */
+export const VERBATIM_RE = /\b(wörtlich|wortwörtlich|genau so|genauso|eins zu eins|1 ?zu ?1|1:1|wort für wort)(?![\p{L}])/iu;
+const SEND_VERB_RE = /\b(\w*sag\w*|\w*schick\w*|schreib\w*|gib|gibst|\w*richt\w*|send\w*|übertr[aä]g\w*|weiter\w*|rüber|durch)\b/i;
+
+/** "Schick das genau so", "Sag Claude wörtlich: …": he asked for his own words, unchanged. */
+export function wantsVerbatim(utterance: string): boolean {
+  return VERBATIM_RE.test(utterance) && SEND_VERB_RE.test(utterance);
+}
+
+/**
+ * The words to send word for word: what he dictated after a colon, his message without the
+ * sentence that only asks for it ("Schick das genau so."), or — when that sentence is all he
+ * said now — his previous message.
+ */
+/** Dictated after a colon: "Richte Pinterest Scraper aus: der Preis passt so." → "Der Preis passt so." */
+export function dictatedMessage(utterance: string): string | null {
+  const colon = /^([^:]{0,80}):\s*(\S[\s\S]*)$/.exec(utterance.trim());
+  if (!colon || !SEND_VERB_RE.test(colon[1]) || colon[2].split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length < 2) return null;
+  return colon[2].charAt(0).toUpperCase() + colon[2].slice(1).trim();
+}
+
+export function verbatimMessage(utterance: string, previous: string | null): string | null {
+  const wordsIn = (t: string) => t.split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+  const cap = (t: string) => { const x = t.trim().replace(/^[,:;\s]+/, ''); return x.charAt(0).toUpperCase() + x.slice(1); };
+  const colon = /^([^:]{0,80}):\s*(\S[\s\S]*)$/.exec(utterance.trim());
+  if (colon && (VERBATIM_RE.test(colon[1]) || SEND_VERB_RE.test(colon[1])) && wordsIn(colon[2]) >= 2) return cap(colon[2]);
+  const sentences = utterance.trim().split(/(?<=[.!?])\s+/);
+  const kept = sentences.filter((s) => !(VERBATIM_RE.test(s) && wordsIn(s) <= 12)).join(' ').trim();
+  if (kept && kept.length < utterance.trim().length && wordsIn(kept) >= 3) return cap(kept);
+  const fw = forwardIntent(utterance.replace(VERBATIM_RE, ' ').replace(/\s+/g, ' '), () => null)?.message;
+  if (fw && wordsIn(fw) >= 2 && !/^(das|es|so)\b/i.test(fw)) return cap(fw);
+  return previous && wordsIn(previous) >= 3 ? cap(previous) : null;
 }
 
 /**

@@ -178,7 +178,7 @@ body.rl-open .rl-fab, body.rl-bg .rl-fab { opacity: 0; pointer-events: none; tra
 .rl-verb { margin: 9px 0 0 30px; }
 .rl-verb__label { display: flex; align-items: center; gap: 6px; font-weight: 750; font-size: 10.5px; line-height: 1; letter-spacing: .06em; text-transform: uppercase; color: var(--rl-listen); }
 .rl-verb__label svg { width: 13px; height: 13px; }
-.rl-verb__text { margin-top: 7px; padding: 9px 11px; border-radius: 12px; background: #0b0b11; font: 500 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: #fff; border-left: 2px solid var(--rl-listen); }
+.rl-verb__text { max-height: 40vh; overflow-y: auto; white-space: pre-wrap; margin-top: 7px; padding: 9px 11px; border-radius: 12px; background: #0b0b11; font: 500 13px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: #fff; border-left: 2px solid var(--rl-listen); }
 .rl-verb__bar { display: flex; align-items: center; gap: 8px; margin-top: 9px; }
 .rl-ring { width: 26px; height: 26px; flex: none; transform: rotate(-90deg); }
 .rl-ring circle { fill: none; stroke-width: 3; }
@@ -630,7 +630,7 @@ body.rl-open .rl-fab, body.rl-bg .rl-fab { opacity: 0; pointer-events: none; tra
 .rl-talk__confirm { position: relative; padding: 8px 34px 9px 10px; border-radius: 11px; background: #221e3a; border: 1px solid rgba(138, 184, 255, .25); }
 .rl-talk__to { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 700; color: #8ab8ff; }
 .rl-talk__to svg { width: 12px; height: 12px; }
-.rl-talk__text { margin-top: 3px; font-weight: 600; }
+.rl-talk__text { margin-top: 3px; font-weight: 600; max-height: 9.5em; overflow-y: auto; overscroll-behavior: contain; }
 .rl-talk__bar { margin-top: 7px; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, .1); overflow: hidden; }
 .rl-talk__bar i { display: block; height: 100%; width: 100%; background: #8ab8ff; transform-origin: left; animation: rl-talk-count var(--t, 3s) linear forwards; }
 @keyframes rl-talk-count { from { transform: scaleX(1); } to { transform: scaleX(0); } }

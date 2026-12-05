@@ -393,4 +393,23 @@ if (!PW) {
       assert.ok(r.msgs.indexOf('rem:mic:false') >= 0 && r.msgs.indexOf('rem:mic:false') < r.msgs.indexOf('rem:open'), JSON.stringify(r.msgs));
     } finally { await browser.close(); }
   });
+
+  // 06.12.: Rem words instructions herself — the card says so and gives time to read before it goes.
+  test('Senden-Karte: „Von Rem formuliert“ mit eigener Zeit (secs), Stopp hält es auf', async () => {
+    const { browser, page } = await boot();
+    try {
+      await tap(page, '.rl-fab');
+      await page.evaluate(() => window.TMSBridge.remCall('confirm', [{ id: 'k1', text: 'Mach die Verknappung maximal, damit die Leute direkt kaufen.', own: true, secs: 7, target: { id: 'a', name: 'Improve LP', device: 'Mac' } }]));
+      await page.waitForTimeout(300);
+      const r = await page.evaluate(() => ({ label: document.querySelector('.rl-verb__label')?.textContent?.trim(), hint: document.querySelector('.rl-verb__hint')?.textContent }));
+      assert.equal(r.label, 'Von Rem formuliert');
+      assert.match(r.hint, /7 s/);
+      await page.waitForTimeout(3500);
+      assert.ok(!(await page.evaluate(() => window.__msgs.some((m) => m.type === 'rem:confirm'))), 'nach 3 s noch nicht gesendet');
+      await page.evaluate(() => document.querySelector('[data-stop]').click());
+      await page.waitForTimeout(200);
+      const sent = await page.evaluate(() => window.__msgs.filter((m) => m.type === 'rem:confirm').map((m) => m.payload));
+      assert.deepEqual(sent, [{ id: 'k1', ok: false }]);
+    } finally { await browser.close(); }
+  });
 }

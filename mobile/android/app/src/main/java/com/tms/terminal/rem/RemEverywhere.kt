@@ -183,7 +183,8 @@ class RemEverywhere(
                 val id = p.optString("id")
                 val target = p.optJSONObject("target")
                 awaitingConfirm = true
-                overlay.confirm(target?.optString("name") ?: "Terminal", p.optString("text"), 3) { ok ->
+                // Her own wording comes with more time to read it (secs from the Mac); his words: 3 s.
+                overlay.confirm(target?.optString("name") ?: "Terminal", p.optString("text"), p.optInt("secs", 3).coerceIn(2, 15)) { ok ->
                     awaitingConfirm = false
                     socket.send("rem:confirm", JSONObject().put("id", id).put("ok", ok))
                     evaluate()

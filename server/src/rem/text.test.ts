@@ -123,7 +123,7 @@ test('claimsMachine: Rem über sich als Maschine (Feld-Log 05.12.) — Arbeit ü
     assert.equal(claimsMachine(s), false, s);
 });
 
-import { forwardIntent, echoOfRecent } from './text';
+import { forwardIntent, echoOfRecent, wantsVerbatim, verbatimMessage, dictatedMessage } from './text';
 const T = ['Truscon', 'Improve LP', 'Rems room'];
 const res = (n: string) => T.find((t) => t.toLowerCase().replace(/\s/g, '') === n.toLowerCase().replace(/[^a-z]/g, '')) ?? null;
 
@@ -202,4 +202,16 @@ test('Regieanweisungen: Laute statt Vorlesen, auch lange; nie mitten in *…* ge
   const ss = new SentenceStream({ eagerFirst: true });
   const out = [...ss.push('*ein leises Keuchen, das sich in ein Zittern verwandelt. Dann still* Also, Kadir-kun, '), ...ss.push('komm her. '), ...ss.flush()];
   assert.ok(out.every((p) => ((p.match(/\*/g) ?? []).length % 2) === 0), JSON.stringify(out));
+});
+
+// 06.12.: word for word only on request; then whole sentences, never a piece.
+test('wantsVerbatim / verbatimMessage / dictatedMessage', () => {
+  assert.equal(wantsVerbatim('Schick das genau so rüber.'), true);
+  assert.equal(wantsVerbatim('Genau so soll die Seite aussehen.'), false, 'ohne Senden-Wort kein Wörtlich');
+  assert.equal(wantsVerbatim('Also ich hätte gern mehr Druck, sie sollen direkt einkaufen.'), false);
+  assert.equal(verbatimMessage('Schick das genau so rüber.', 'Der Countdown soll echt sein.'), 'Der Countdown soll echt sein.');
+  assert.equal(verbatimMessage('Der Shop geht nach 24 Stunden offline und der Preis steigt. Sag ihm das genau so.', null), 'Der Shop geht nach 24 Stunden offline und der Preis steigt.');
+  assert.equal(verbatimMessage('Sag Claude wörtlich: mach die Tests grün', null), 'Mach die Tests grün');
+  assert.equal(dictatedMessage('Kannst du Pinterest Scraper bitte ausrichten: der Preis passt so.'), 'Der Preis passt so.');
+  assert.equal(dictatedMessage('Okay: das klingt gut'), null, 'Doppelpunkt ohne Senden-Wort ist kein Diktat');
 });

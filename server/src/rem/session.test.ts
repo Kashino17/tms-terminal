@@ -260,24 +260,28 @@ test('„Ich hab’s ihm gesagt“ ohne Werkzeug wird nicht gesprochen — Rem m
 
 const waitFor = async (f: () => unknown, ms = 3000) => { const until = Date.now() + ms; while (!f() && Date.now() < until) await new Promise((r) => setTimeout(r, 10)); return f(); };
 
-test('„Ja, bitte.“ auf Rems Angebot → der Server schickt es selbst ab, ohne Modell, an das Terminal, über das sie sprach', async () => {
+// 06.12.: his "ja" (or a piece of his sentence) went out instead of what she had offered.
+test('„Ja, bitte.“ auf Rems Angebot → sie schickt die angebotene Anweisung in ihren Worten (tell), nicht sein Ja', async () => {
   const pasted: string[] = [];
   const { s, out, seen } = setup([
     [{ type: 'tools', calls: [{ id: 'c1', name: 'screen', args: '{"terminal":"Pinterest Scraper"}' }] }],
     [{ type: 'text', delta: 'Er fragt, ob der Plan passt. Willst du, dass ich ihm sage, er soll loslegen?' }],
+    [{ type: 'tools', calls: [{ id: 'c2', name: 'tell', args: '{"terminal":"Pinterest Scraper","message":"Der Plan passt, leg bitte los."}' }] }],
+    [{ type: 'text', delta: 'Ist raus.' }],
   ], { toolBase: { paste: async (sid, t) => { pasted.push(`${sid} ${t}`); return true; } } });
   s.open(); s.hear('Was ist bei dem Scraper los?');
   await done(out);
   out.length = 0;
   s.hear('Ja, bitte.');
-  const conf = await waitFor(() => out.find((m) => m.type === 'rem:confirm')) as { payload: { id: string; text: string } } | undefined;
+  const conf = await waitFor(() => out.find((m) => m.type === 'rem:confirm')) as { payload: { id: string; text: string; own?: boolean; secs?: number } } | undefined;
   assert.ok(conf, 'Countdown erscheint');
-  assert.equal(conf.payload.text, 'Ja, bitte.');
+  assert.equal(conf.payload.text, 'Der Plan passt, leg bitte los.');
+  assert.equal(conf.payload.own, true);
+  assert.ok((conf.payload.secs ?? 0) >= 5, 'Zeit zum Lesen');
   s.confirm(conf.payload.id, true);
   await done(out);
-  assert.deepEqual(pasted, ['p1 Ja, bitte.\r']);
-  assert.equal(seen.length, 2, 'kein weiterer Modell-Zug');
-  assert.match(speech(out).map((p) => p.text).join(' '), /Pinterest Scraper hat deine Nachricht/);
+  assert.deepEqual(pasted, ['p1 Der Plan passt, leg bitte los.\r']);
+  assert.match(JSON.stringify(seen[2]), /Ja gesagt zu deinem Angebot/);
 });
 
 test('ein Ja mit eigenem Inhalt nach dem Angebot geht ans Modell (das schickt dann seine Worte)', async () => {
@@ -342,14 +346,29 @@ test('Weiterleiten ohne Modell: „Sag Pinterest Scraper, …“ geht nach dem C
   s.confirm(conf!.payload.id, true);
   await done(out);
   assert.match(speech(out).map((p) => p.text).join(' '), /Pinterest Scraper hat deine Nachricht/);
+  assert.equal(seen.length, 0, 'kein Modell-Zug');
+});
+
+// "Sag ihm, dass …" is reported speech: she words it (06.12.), sent to the terminal at hand.
+test('„Sag ihm noch, dass …“ → Rem formuliert es selbst (tell) für dasselbe Terminal', async () => {
+  const pasted: string[] = [];
+  const { s, out, seen } = setup([
+    [{ type: 'tools', calls: [{ id: 'c1', name: 'tell', args: '{"message":"Lass danach bitte die Tests laufen."}' }] }],
+    [{ type: 'text', delta: 'Mach ich.' }],
+  ], { toolBase: { paste: async (sid, t) => { pasted.push(`${sid} ${t}`); return true; } } });
+  s.open();
+  s.hear('Sag Pinterest Scraper, die 7 Dollar gehen klar.', { voice: true });
+  let conf = await waitFor(() => out.find((m) => m.type === 'rem:confirm')) as { payload: { id: string; text: string } } | undefined;
+  s.confirm(conf!.payload.id, true);
+  await done(out);
   out.length = 0;
   s.hear('Und sag ihm noch, dass er danach die Tests laufen lassen soll.', { voice: true });
   conf = await waitFor(() => out.find((m) => m.type === 'rem:confirm')) as typeof conf;
-  assert.equal(conf?.payload.text, 'Er danach die Tests laufen lassen soll.');
+  assert.equal(conf?.payload.text, 'Lass danach bitte die Tests laufen.');
   s.confirm(conf!.payload.id, true);
   await done(out);
-  assert.deepEqual(pasted, ['p1 Die 7 Dollar gehen klar.\r', 'p1 Er danach die Tests laufen lassen soll.\r']);
-  assert.equal(seen.length, 0, 'kein Modell-Zug');
+  assert.deepEqual(pasted, ['p1 Die 7 Dollar gehen klar.\r', 'p1 Lass danach bitte die Tests laufen.\r']);
+  assert.equal(seen.length, 2, 'ein Modell-Zug (Werkzeug + Antwort), nur für den zweiten Satz');
 });
 
 test('send_words mit erfundenem Startwort: die Nachricht kommt aus seinem Satz', async () => {

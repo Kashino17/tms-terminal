@@ -1250,15 +1250,17 @@
       if (final) { setState('think'); histYou(text); }
     }
 
-    /* ---- verbatim: show the exact words, 3 s to stop them ---- */
+    /* ---- before sending: his exact words (3 s) or her own wording (longer, to read) — Stopp holds it ---- */
     function liveConfirm(c) {
+      const secs = Math.max(2, Math.min(15, Number(c.secs) || 3));
+      const label = c.own ? 'Von Rem formuliert' : 'Wörtlich';
       if (!room.classList.contains('is-open')) {
         // Outside the room: the bar sits at the circle's speech bubble.
-        talkConfirm({ name: c.target.name, text: c.text }, (ok) => out('confirm', { id: c.id, ok }));
+        talkConfirm({ name: c.target.name, text: c.text, secs }, (ok) => out('confirm', { id: c.id, ok }));
         return;
       }
-      const el_ = liveCard({ terminal: c.target.id, name: c.target.name, device: c.target.device, tag: 'wörtlich', tagKind: 'info', body: '' });
-      el_.querySelector('.rl-card__more').innerHTML = `<div class="rl-verb"><div class="rl-verb__label">${ic('quote', 2.2)} Wörtlich</div><div class="rl-verb__text">${esc(c.text)}</div><div class="rl-verb__bar"><svg class="rl-ring" viewBox="0 0 26 26" style="--t:3s"><circle class="bg" cx="13" cy="13" r="11"/><circle class="fg" cx="13" cy="13" r="11"/></svg><span class="rl-verb__hint">sendet in 3 s …</span><button class="rl-btn" data-stop>${ic('stop', 2)} Stopp</button></div></div>`;
+      const el_ = liveCard({ terminal: c.target.id, name: c.target.name, device: c.target.device, tag: c.own ? 'formuliert' : 'wörtlich', tagKind: 'info', body: '' });
+      el_.querySelector('.rl-card__more').innerHTML = `<div class="rl-verb"><div class="rl-verb__label">${ic('quote', 2.2)} ${label}</div><div class="rl-verb__text">${esc(c.text)}</div><div class="rl-verb__bar"><svg class="rl-ring" viewBox="0 0 26 26" style="--t:${secs}s"><circle class="bg" cx="13" cy="13" r="11"/><circle class="fg" cx="13" cy="13" r="11"/></svg><span class="rl-verb__hint">sendet in ${secs} s …</span><button class="rl-btn" data-stop>${ic('stop', 2)} Stopp</button></div></div>`;
       el_.classList.add('is-focus'); syncCards();
       let settled = false;
       const done = (ok) => {
@@ -1269,7 +1271,7 @@
         if (bar) bar.outerHTML = ok ? `<div class="rl-card__done">${ic('send', 2.2)} Gesendet</div>` : `<div class="rl-card__done">${ic('stop', 2.2)} Gestoppt</div>`;
         setTimeout(() => dropCard(el_), 6000);
       };
-      const timer = setTimeout(() => done(true), 3000);
+      const timer = setTimeout(() => done(true), secs * 1000);
       el_.querySelector('[data-stop]').addEventListener('click', (e) => { e.stopPropagation(); done(false); });
     }
 
