@@ -57,7 +57,14 @@ class RemMicModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ct
         .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
         .build()
-    private val players = HashMap<Int, MediaPlayer>()
+    // Outside call mode (room minimized, headphones) her voice is ordinary speech audio.
+    private val mediaAttrs = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_MEDIA)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+    /** A piece: its file, and a player prepared for the path (call or media) it was prepared on. */
+    private class Piece(val path: String) { var mp: MediaPlayer? = null; var call = false }
+    private val players = HashMap<Int, Piece>()
     private var nextVoice = 1
     private var callOn = false
 
@@ -100,19 +107,33 @@ class RemMicModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ct
     @Suppress("DEPRECATION")
     private fun speakerOff(am: AudioManager) { am.isSpeakerphoneOn = false }
 
-    /** One piece of her voice, prepared on the call path; resolves an id for voicePlay/voiceRelease. */
-    @ReactMethod
-    fun voiceLoad(uri: String, promise: Promise) {
+    /**
+     * The path is chosen for the moment it plays (06.12.: a piece prepared as a call kept
+     * playing after call mode ended — Android then routes it to the earpiece: dull and quiet).
+     */
+    private fun prepare(p: Piece): MediaPlayer {
+        p.mp?.let { if (p.call == callOn) return it; try { it.release() } catch (_: Throwable) {} }
         val mp = MediaPlayer()
         try {
-            mp.setAudioAttributes(voiceAttrs)
-            mp.setDataSource(uri.removePrefix("file://"))
+            mp.setAudioAttributes(if (callOn) voiceAttrs else mediaAttrs)
+            mp.setDataSource(p.path)
             mp.prepare()
+        } catch (e: Throwable) { mp.release(); p.mp = null; throw e }
+        p.mp = mp
+        p.call = callOn
+        return mp
+    }
+
+    /** One piece of her voice, prepared for the current path; resolves an id for voicePlay/voiceRelease. */
+    @ReactMethod
+    fun voiceLoad(uri: String, promise: Promise) {
+        val p = Piece(uri.removePrefix("file://"))
+        try {
+            prepare(p)
             val id = nextVoice++
-            players[id] = mp
+            players[id] = p
             promise.resolve(id)
         } catch (e: Throwable) {
-            mp.release()
             promise.reject("rem_voice", e.message ?: "Stimme nicht abspielbar", e)
         }
     }
@@ -121,7 +142,8 @@ class RemMicModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ct
     @ReactMethod
     fun voicePlay(id: Int) {
         val end = { emit("RemVoiceEnd") { it.putInt("id", id) } }
-        val mp = players[id] ?: return end()
+        val p = players[id] ?: return end()
+        val mp = try { prepare(p) } catch (_: Throwable) { return end() }
         mp.setOnCompletionListener { end() }
         mp.setOnErrorListener { _, _, _ -> end(); true }
         try { mp.start() } catch (_: Throwable) { end() }
@@ -129,7 +151,7 @@ class RemMicModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ct
 
     @ReactMethod
     fun voiceRelease(id: Int) {
-        val mp = players.remove(id) ?: return
+        val mp = players.remove(id)?.mp ?: return
         try { mp.setOnCompletionListener(null); mp.release() } catch (_: Throwable) {}
     }
 

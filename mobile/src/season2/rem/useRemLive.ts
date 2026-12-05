@@ -114,6 +114,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     awaitTimer: null as ReturnType<typeof setTimeout> | null,
     /** Call mode wanted (room open) / really on (false with headphones): her voice then plays as a call. */
     callWanted: false,
+    micAgain: false,
     callOn: false,
     /** The orb or the circle is held: talk until released. */
     holding: false,
@@ -282,12 +283,16 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
 
   /** Mic on exactly while Rem listens (or is held); serialized, so on/off never overlap. */
   const syncMic = useCallback(async () => {
-    if (s.micBusy) return;
+    // Busy: run once more afterwards — a skipped call left call mode on or off wrongly.
+    if (s.micBusy) { s.micAgain = true; return; }
     s.micBusy = true;
     try {
       // While the room is open her voice plays on the call path: the phone's echo canceller
       // only subtracts what plays there (05.12.: 0 of 60 echo probes clean with media playback).
-      const wantCall = !!RemMic?.callMode && !remMicBroken && s.open && !s.minimized && !!connRef.current;
+      // Minimized, it stays on until she has finished speaking: switching under a playing
+      // piece moved her voice to the earpiece (06.12., "stumpf").
+      // Minimized it may only stay on, never come on (that too would switch under a playing piece).
+      const wantCall = !!RemMic?.callMode && !remMicBroken && s.open && (!s.minimized || (s.playing && s.callWanted)) && !!connRef.current;
       if (wantCall !== s.callWanted) {
         s.callWanted = wantCall;
         s.callOn = await RemMic!.callMode!(wantCall).catch(() => false);
@@ -311,7 +316,10 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
         }
         else break;
       }
-    } finally { s.micBusy = false; }
+    } finally {
+      s.micBusy = false;
+      if (s.micAgain) { s.micAgain = false; void syncMic(); }
+    }
   }, [s, plan, startRecording, stopRecording, phoneLog]);
 
   // ── Rem's voice ──────────────────────────────────────────────────────────
@@ -332,7 +340,9 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     const load = async (piece: SpeechPiece) => {
       const uri = `${FileSystem.cacheDirectory}${PIECE_PREFIX}${turn}-${piece.seq}.mp3`;
       await FileSystem.writeAsStringAsync(uri, piece.audio, { encoding: FileSystem.EncodingType.Base64 });
-      if (s.callOn && RemMic?.voiceLoad && remMicEvents) {
+      // Native whenever it exists: it picks call or media path when the piece PLAYS (06.12.: dull voice
+      // when call mode ended under a piece prepared as a call).
+      if (RemMic?.voiceLoad && remMicEvents) {
         const id = await RemMic.voiceLoad(uri);
         let ended = false;
         let sub: { remove(): void } | null = null;

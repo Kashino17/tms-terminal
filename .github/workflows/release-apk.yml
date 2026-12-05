@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Rem: Oeffnest du den Raum, bevor die App den Mac gefunden hat (gleich nach dem Start oder waehrend der Mac neu startet), wartet sie jetzt ('Verbinde mit dem Mac ...') und oeffnet sich von selbst, sobald er da ist - statt sofort 'nicht verbunden' zu sagen." \
+            --notes "Rem: Ihre Stimme wird beim Wechsel zwischen Raum und Terminals nicht mehr dumpf. Der Anruf-Modus bleibt an, bis sie fertig gesprochen hat, und jedes Stueck waehlt seinen Tonweg erst beim Abspielen (vorher landete es nach dem Wechsel in der Hoermuschel)." \
             --latest
