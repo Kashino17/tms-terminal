@@ -431,3 +431,4 @@
 - 858a8e8: statischer System-Text, Lage-Notiz vor seinem Satz, Lagebild je Terminal, „Zeig mir“ im Server.
 - v1.172.0: Stimme über Anruf-Weg + Lautsprecher, Mikro an beim Denken + Zusammenführen, Denk-Laute, Overlay öffnet TMS auf Terminal.
 - c27ba6e: Sprecher-Erkennung lokal (sherpa-onnx), nur seine Stimme wird beantwortet / darf unterbrechen.
+- v1.172.1: Raum wartet auf Mac-Verbindung statt „nicht verbunden“. f860544: Sternchen → echte Laute, Klassifizierer kennt Intimes, verworfene Sätze gehen nicht verloren.
