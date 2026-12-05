@@ -39,6 +39,16 @@ class RemRulesTest {
         assertEquals("com.tms.terminal", RemRules.frontPackage("com.tms.terminal", null, null))
         assertEquals(null, RemRules.frontPackage(null, "com.android.systemui", null))
     }
+
+    // Field 05.12.: Rem's own circle/talk window (and the dictation bubble) are windows of our
+    // package — taking them for "TMS in front" hid the circle as soon as it showed or was touched.
+    @Test fun ownOverlayWindowsAreNotTmsInFront() {
+        assertEquals("com.whatsapp", RemRules.frontPackage("com.whatsapp", "com.tms.terminal", "android.widget.FrameLayout"))
+        assertEquals("com.whatsapp", RemRules.frontPackage("com.whatsapp", "com.tms.terminal", "com.tms.terminal.rem.RemCircleView"))
+        assertEquals("com.whatsapp", RemRules.frontPackage("com.whatsapp", "com.tms.terminal", null))
+        assertEquals("com.tms.terminal", RemRules.frontPackage("com.whatsapp", "com.tms.terminal", "com.tms.terminal.MainActivity"))
+        assertEquals("com.tms.terminal", RemRules.frontPackage("com.whatsapp", "com.tms.terminal", "com.tms.terminal.AdhanFullscreenActivity"))
+    }
     @Test fun tmsInFront() {
         assertTrue(RemRules.isTms("com.tms.terminal", "com.tms.terminal"))
         assertFalse(RemRules.isTms("com.whatsapp", "com.tms.terminal"))

@@ -216,6 +216,10 @@ export function createRemConnection(send0: (m: Out) => void, deps: HubDeps = DEF
           log(`[rem] mic ${String(p.why ?? '?').slice(0, 10)} after ${n(p.ms)}ms — floor ${n(p.floor)} dB, voice ${n(p.speech)} dB, peak ${n(p.peak)} dB`);
           break;
         }
+        case 'rem:log':
+          // The phone's own diagnostics (recorder failures …): its only window into this log.
+          if (typeof p.text === 'string') log(`[rem] phone: ${p.text.replace(/\s+/g, ' ').trim().slice(0, 300)}`);
+          break;
         case 'rem:peers':
           if (typeof p.device === 'string' && Array.isArray(p.terminals)) deps.setPeers(p.device.slice(0, 40), (p.terminals as RemTerminal[]).slice(0, 60));
           break;

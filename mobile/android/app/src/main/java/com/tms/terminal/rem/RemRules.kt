@@ -34,10 +34,13 @@ object RemRules {
      * The app in front after a window event. Keyboard windows (SoftInputWindow) and the
      * status bar / notification shade (systemui) open on top of an app without replacing it.
      */
-    fun frontPackage(current: String?, eventPackage: String?, eventClass: String?): String? = when {
+    fun frontPackage(current: String?, eventPackage: String?, eventClass: String?, ownPackage: String = "com.tms.terminal"): String? = when {
         eventPackage.isNullOrEmpty() -> current
         eventClass?.endsWith("SoftInputWindow") == true -> current
         eventPackage == "com.android.systemui" -> current
+        // Our own overlay windows (Rem's circle and talk window, the dictation bubble) belong to
+        // our package too: only a real activity of ours means TMS is in front.
+        eventPackage == ownPackage && eventClass?.endsWith("Activity") != true -> current
         else -> eventPackage
     }
 

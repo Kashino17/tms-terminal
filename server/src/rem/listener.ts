@@ -179,6 +179,7 @@ export class RemListener {
         utt: null, text: '', work: Promise.resolve(), passQueued: false, pttTimer: null, doneAt: 0,
       };
       this.recs.set(id, r);
+      this.deps.log(`[rem] ears: ${id} started (${mode})`);
     }
     this.out('dictation:ack', { id, bytes: r.received });
   }
@@ -220,6 +221,7 @@ export class RemListener {
     const r = this.recs.get(id);
     if (!r) return;
     if (r.pttTimer) clearTimeout(r.pttTimer);
+    if (!r.cancelled && r.status !== 'done') this.deps.log(`[rem] ears: ${id} cancelled (${r.received} bytes)`);
     r.cancelled = true;
     r.pcm.release();
     this.deps.vad?.reset(id);
@@ -262,6 +264,7 @@ export class RemListener {
       for (const ev of r.turns.endNow(r.vadAt / (RATE / 1000))) await this.onTurn(r, ev, s);
       r.status = 'done';
       r.doneAt = this.deps.now();
+      this.deps.log(`[rem] ears: ${r.id} ended (${r.received} bytes, ${(r.vadAt / RATE).toFixed(1)}s rated)`);
       this.out('dictation:result', { id: r.id, text: r.text });
       r.pcm.release();
       this.deps.vad?.reset(r.id);

@@ -71,7 +71,7 @@ import { ActionSheet, ActionSheetOption } from '../components/ActionSheet';
 import { useServerStore } from '../store/serverStore';
 import { hydrateScrollback, getScrollback, appendScrollback, dropScrollback, flushScrollback } from './web/scrollbackStore';
 import { LIQUID_DECK_HTML } from './web/liquidDeckHtml';
-import { activeDeviceId, dictationDeviceId, speechDeviceId } from './bund/devices.core.mjs';
+import { deviceAfterCheck, activeDeviceId, dictationDeviceId, speechDeviceId } from './bund/devices.core.mjs';
 import { startRemVoice, type RemVoiceRun } from './speech/remVoice';
 import { useRemLive } from './rem/useRemLive';
 import type { BundDevice } from './bund/devices.core.mjs';
@@ -850,12 +850,13 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
       try {
         const res = await fetch(`http://${s.host}:${s.port}/health`, { signal: ctrl.signal });
         const h: any = res.ok ? await res.json().catch(() => ({})) : {};
-        return { s, online: res.ok, caps: Array.isArray(h.caps) ? (h.caps as string[]) : [], platform: String(h.platform ?? '') };
+        if (!res.ok) throw new Error(`health ${res.status}`);
+        return { s, ...deviceAfterCheck({ ok: true, caps: Array.isArray(h.caps) ? (h.caps as string[]) : [] }, true, undefined), platform: String(h.platform ?? '') };
       } catch {
-        // Die offene Verbindung zählt auch dann, wenn /health kurz hakt.
+        // Die offene Verbindung zählt auch dann, wenn /health kurz hakt — mit den zuletzt bekannten Fähigkeiten.
         const live = getConnection(s.id).state === 'connected';
         const prev = devicesRef.current.find((d) => d.id === s.id);
-        return { s, online: live, caps: live ? (prev?.caps ?? []) : [], platform: '' };
+        return { s, ...deviceAfterCheck(null, live, prev), platform: '' };
       } finally {
         clearTimeout(timer);
       }

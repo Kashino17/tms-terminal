@@ -35,3 +35,14 @@ export function speechDeviceId(devices) {
   const d = devices.find((x) => x.online && (x.caps || []).includes('speech'));
   return d ? d.id : null;
 }
+
+/**
+ * Ein Gerät nach der /health-Prüfung. Antwortet /health, gilt seine Antwort. Hängt
+ * es (4G + Tailscale, > 4 s), zählt die offene Verbindung als online — und die
+ * Fähigkeiten bleiben die zuletzt bekannten: vorher gingen sie bei jedem Aussetzer
+ * verloren, und Rem/Diktat hielten den Mac für „nicht verbunden“.
+ */
+export function deviceAfterCheck(health, live, prev) {
+  if (health && health.ok) return { online: true, caps: health.caps };
+  return { online: live, caps: prev?.caps ?? [] };
+}

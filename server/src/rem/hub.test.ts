@@ -152,3 +152,13 @@ test('Zuhörer kennt ihre laufende Stimme, Unterbrechen erreicht die Sitzung', (
   ctl.interrupt();
   assert.ok(calls.includes('interrupt'));
 });
+
+test('rem:log vom Handy landet im Server-Log (einzeilig, gekürzt)', () => {
+  const { s } = stub();
+  const logs: string[] = [];
+  const c = createRemConnection(() => {}, { session: () => s, setPeers: () => {}, log: (l) => logs.push(l) });
+  assert.equal(c.handle({ type: 'rem:log', payload: { text: 'RemMic start failed: busy\nzweite Zeile' } }), true);
+  c.handle({ type: 'rem:log', payload: { text: 'x'.repeat(500) } });
+  assert.equal(logs[0], '[rem] phone: RemMic start failed: busy zweite Zeile');
+  assert.ok(logs[1].length <= 13 + 300);
+});

@@ -47,6 +47,8 @@ const remMicEvents = RemMic ? new NativeEventEmitter(NativeModules.RemMic) : nul
 const HAS_AEC = !!RemMic && RemMic.echoCancel === true;
 /** Echo cancelling can be "available" and still fail to come on: then the mic is off while she speaks (review #2). */
 let aecWorks = HAS_AEC;
+/** The echo-cancelling recorder failed on this phone (start error, no bytes): the expo-av recorder from then on. */
+let remMicBroken = false;
 const PIECE_PREFIX = 'tms-rem-';
 
 const RECORDING = {
@@ -127,6 +129,9 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
 
   const send = useCallback((type: string, payload: Record<string, unknown> = {}) => connRef.current?.send({ type, payload } as never) ?? false, []);
 
+  /** One line into the Mac's server log — the only window onto what the phone's recorder did. */
+  const phoneLog = useCallback((text: string) => { send('rem:log', { text }); }, [send]);
+
   // ── microphone ───────────────────────────────────────────────────────────
   const stopRecording = useCallback(async (keepUpload: boolean) => {
     const rec = s.rec; const uri = s.uri; const upload = s.upload;
@@ -203,17 +208,21 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     if (!conn) return;
     const { granted } = await Audio.requestPermissionsAsync();
     if (!granted) { remCall('text', -1, 'Ich brauche dein Mikrofon, damit ich dich hören kann.'); return; }
-    let rec: { stop(): Promise<void> };
-    let uri: string | null;
-    if (RemMic && remMicEvents && mode !== 'legacy') {
+    let rec: { stop(): Promise<void> } | null = null;
+    let uri: string | null = null;
+    let native = false;
+    if (RemMic && remMicEvents && mode !== 'legacy' && !remMicBroken) {
       // The echo-cancelling recorder: same growing ADTS file, levels as events.
       const sub = remMicEvents.addListener('RemMicLevel', (e: { db?: number }) => { if (typeof e?.db === 'number') onLevel(e.db); });
-      const started = await RemMic.start().catch(() => null);
-      if (!started) { sub.remove(); return; }
-      if (!started.aec) aecWorks = false;
-      uri = started.uri;
-      rec = { stop: async () => { sub.remove(); await RemMic.stop().catch(() => {}); } };
-    } else {
+      const started = await RemMic.start().catch((e: Error) => { phoneLog(`RemMic start failed: ${e?.message ?? e} — using the normal recorder`); return null; });
+      if (started) {
+        if (!started.aec) { aecWorks = false; phoneLog('RemMic: echo cancelling did not come on — mic stays off while Rem speaks'); }
+        uri = started.uri;
+        native = true;
+        rec = { stop: async () => { sub.remove(); await RemMic.stop().catch(() => {}); } };
+      } else { sub.remove(); remMicBroken = true; aecWorks = false; }
+    }
+    if (!rec) {
       await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true, staysActiveInBackground: true });
       const { recording } = await Audio.Recording.createAsync(RECORDING as never, (st) => {
         if (st.isRecording && typeof st.metering === 'number') onLevel(st.metering);
@@ -221,7 +230,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
       uri = recording.getURI();
       rec = { stop: () => recording.stopAndUnloadAsync().then(() => {}) };
     }
-    if (!uri) { await rec.stop().catch(() => {}); return; }
+    if (!uri) { await rec.stop().catch(() => {}); phoneLog('recorder gave no file'); return; }
     const file = uri;
     const io: DictationIO = {
       send: (msg) => connRef.current?.send(msg) ?? false,
@@ -243,7 +252,23 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     s.pump = setInterval(() => { s.upload?.pump().catch(() => {}); }, PUMP_EVERY_MS);
     s.lastSpeechAt = Date.now(); s.uttOpen = false;
     if (mode === 'ptt') remCall('you', '…', false);
-  }, [s, remCall, onLevel]);
+    if (native) {
+      // A recorder that starts but never writes would leave Rem deaf without a word.
+      const mine = rec;
+      setTimeout(() => {
+        if (s.rec !== mine) return;
+        void io.fileSize().then((n) => {
+          if (n > 0 || s.rec !== mine) return;
+          phoneLog('RemMic: no bytes after 3 s — switching to the normal recorder');
+          remMicBroken = true; aecWorks = false;
+          const keep = s.recMode === 'ptt';
+          void stopRecording(keep).then(() => { void syncMic(); });
+        });
+      }, 3000);
+    }
+  // syncMic/stopRecording are defined around it and stable
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s, remCall, onLevel, phoneLog]);
 
   /** Mic on exactly while Rem listens (or is held); serialized, so on/off never overlap. */
   const syncMic = useCallback(async () => {
@@ -378,10 +403,15 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
             Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: true, shouldDuckAndroid: true }).catch(() => {});
             send('rem:open', { greet: false, background: true });
           }
-        } else {
-          if (s.upload && s.recMode === 'ptt') send('rem:ptt_end', { id: s.upload.id });
+        } else if (s.upload && s.recMode === 'ptt') {
+          send('rem:ptt_end', { id: s.upload.id });
           // A turn follows (or the Mac drops a too-short hold and says so): no free listening meanwhile.
           s.server = 'think'; showState();
+        } else if (!s.micBusy) {
+          // Released and nothing was recording: no answer will come — never wait for one.
+          phoneLog(`hold released without a recording (rec ${s.rec ? s.recMode : 'none'})`);
+          if (payload.where === 'circle' || outside()) remCall('say', { note: 'Das Mikrofon ging nicht an – versuch es nochmal.' });
+          else remCall('you', '', false);
         }
         void syncMic();
         return true;
@@ -395,7 +425,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
       default:
         return true;
     }
-  }, [s, remCall, send, stopVoice, stopRecording, syncMic, showState]);
+  }, [s, remCall, send, stopVoice, stopRecording, syncMic, showState, phoneLog]);
 
   // ── server → here (every device's messages pass; Rem's only from remDev) ──
   const onServer = useCallback((srvId: string, m: { type?: string; sessionId?: string; payload?: any }): boolean => {
@@ -496,6 +526,12 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     }, PEERS_EVERY_MS);
     return () => clearInterval(t);
   }, [s, send, book]);
+
+  // The Mac's connection came back (it can vanish for a moment when /health hangs): the same
+  // socket returns without a "connected" event — put the mic where the plan wants it.
+  useEffect(() => {
+    if (remConn && (s.open || s.bg)) void syncMic();
+  }, [remConn, s, syncMic]);
 
   // Reconnect: the server forgot the room — open it again (quietly) and resume an upload.
   useEffect(() => {

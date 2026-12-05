@@ -84,7 +84,7 @@ class RemEverywhere(
 
     // ── visibility ──────────────────────────────────────────────────────
     fun onWindowEvent(pkg: String?, cls: String?) {
-        val next = RemRules.frontPackage(front, pkg, cls)
+        val next = RemRules.frontPackage(front, pkg, cls, ctx.packageName)
         if (next != front) { front = next; evaluate() }
     }
 

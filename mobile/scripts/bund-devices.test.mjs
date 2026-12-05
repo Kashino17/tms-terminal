@@ -49,3 +49,16 @@ test('Vorlesen in der geklonten Stimme: das Gerät, das sie hat — sonst keins 
   assert.equal(speechDeviceId([win, { ...mac, online: false }]), null, 'Mac nicht erreichbar');
   assert.equal(speechDeviceId([win, { id: 'alt', online: true, caps: ['dictation'] }]), null, 'älterer Server ohne Stimme');
 });
+
+test('Gerät nach /health: langsames Netz vergisst die Fähigkeiten nicht (Rem hielt den Mac sonst für getrennt)', async () => {
+  const { deviceAfterCheck } = await import('../src/season2/bund/devices.core.mjs');
+  const prev = { online: true, caps: ['dictation', 'rem-listen', 'speech'] };
+  // /health antwortet: es gilt, was es sagt
+  assert.deepEqual(deviceAfterCheck({ ok: true, caps: ['dictation'] }, false, prev), { online: true, caps: ['dictation'] });
+  // /health hängt, Verbindung steht: online, alte Fähigkeiten bleiben
+  assert.deepEqual(deviceAfterCheck(null, true, prev), { online: true, caps: prev.caps });
+  // /health hängt, Verbindung gerade weg (Neuaufbau): offline, aber die Fähigkeiten bleiben gemerkt
+  assert.deepEqual(deviceAfterCheck(null, false, prev), { online: false, caps: prev.caps });
+  // nie gesehen
+  assert.deepEqual(deviceAfterCheck(null, true, undefined), { online: true, caps: [] });
+});

@@ -373,3 +373,13 @@ test('Sie ist schon still, wenn sein Satz endet: kein Unterbrechen, nur seine Wo
   assert.deepEqual(heard, ['Stopp.']);
   assert.equal(interrupts, 0, 'nichts mehr zu unterbrechen');
 });
+
+test('Jede Rem-Aufnahme steht im Log: Start und Ende mit Bytes', async () => {
+  const { l, logs, stream, total } = setup();
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-log', format: 'adts', mode: 'ptt' } });
+  await stream('rem-log', frames([5, 5], [90, 20], [5, 5]));
+  l.handle({ type: 'dictation:end', payload: { id: 'rem-log', totalBytes: total() } });
+  await l.idle();
+  assert.ok(logs.some((m) => m === '[rem] ears: rem-log started (ptt)'), logs.join('\n'));
+  assert.ok(logs.some((m) => /^\[rem\] ears: rem-log ended \(\d+ bytes/.test(m)), logs.join('\n'));
+});
