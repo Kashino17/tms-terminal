@@ -100,7 +100,11 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     /** Hands-free: the Mac heard speech start (or a recording began) — drives the rotation. */
     lastSpeechAt: 0,
     uttOpen: false,
+    /** Rem was opened by holding the circle (room closed): she hears only while held, answers in the bubble. */
+    bg: false,
   }).current;
+  /** The room is not on screen: words go to the speech bubble at the circle. */
+  const outside = () => !s.open || s.minimized;
   const book = useRef(createPeerBook()).current;
   const connRef = useRef(remConn);
   connRef.current = remConn;
@@ -276,11 +280,14 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
       // A piece starts now: the mouth starts with it, and the server may voice further ahead.
       onPlayed: (seq) => {
         const p = s.pieces.get(seq);
-        if (p && p.text) remCall('speak', { turn, seq, text: p.text, lang: p.lang, envelope: p.envelope, ms: p.ms });
+        if (p && p.text) {
+          if (outside()) remCall('say', { rem: p.text });
+          else remCall('speak', { turn, seq, text: p.text, lang: p.lang, envelope: p.envelope, ms: p.ms });
+        }
         send('rem:played', { seq });
       },
-      onDone: () => { if (s.queue === q) { s.queue = null; s.playing = false; showState(); void syncMic(); } },
-      onError: () => { if (s.queue === q) { s.queue = null; s.playing = false; showState(); void syncMic(); } },
+      onDone: () => { if (s.queue === q) { s.queue = null; s.playing = false; showState(); if (outside()) remCall('say', { done: true }); void syncMic(); } },
+      onError: () => { if (s.queue === q) { s.queue = null; s.playing = false; showState(); if (outside()) remCall('say', { done: true }); void syncMic(); } },
     });
     s.queue = q;
     return q;
@@ -297,14 +304,14 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
         if (!connRef.current) { remCall('setState', 'sleep'); remCall('text', -1, 'Der Mac ist gerade nicht verbunden.'); return true; }
         // Again from the bubble: listening resumes.
         if (s.open) { s.minimized = false; send('rem:open', { greet: false }); void syncMic(); return true; }
-        s.open = true; s.minimized = false;
+        s.open = true; s.minimized = false; s.bg = false;
         activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
         Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: true, shouldDuckAndroid: true }).catch(() => {});
         send('rem:open', { greet: true });
         void syncMic();
         return true;
       case 'rem:close':
-        s.open = false; s.minimized = false;
+        s.open = false; s.minimized = false; s.bg = false;
         stopVoice();
         void stopRecording(false);
         deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
@@ -331,12 +338,20 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
       case 'rem:hold': {
         // Hold to talk (the room's orb, the circle outside): only what is said while held counts.
         const down = payload.down === true;
+        if (down === s.holding) return true;
+        if (down && !connRef.current) { if (payload.where === 'circle') remCall('say', { note: 'Der Mac ist gerade nicht verbunden.' }); return true; }
         // An older Mac has no ears for it (it would never answer a release): the orb stays a tap.
-        if (down === s.holding || (down && !listensRef.current?.())) return true;
+        if (down && !listensRef.current?.()) { if (payload.where === 'circle') remCall('say', { note: 'Halten geht erst nach dem Mac-Update (tms-terminal update).' }); return true; }
         s.holding = down;
         remCall('holding', down);
         if (down) {
           if (s.playing || s.server === 'speak') { stopVoice(); send('rem:stop'); }
+          if (!s.open && !s.bg) {
+            // Rem without the room: open her quietly, no greeting; the room's own open replaces it.
+            s.bg = true;
+            Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: true, shouldDuckAndroid: true }).catch(() => {});
+            send('rem:open', { greet: false, background: true });
+          }
         } else {
           if (s.upload && s.recMode === 'ptt') send('rem:ptt_end', { id: s.upload.id });
           // A turn follows (or the Mac drops a too-short hold and says so): no free listening meanwhile.
@@ -383,7 +398,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     switch (m.type) {
       case 'rem:speech_started':
         s.uttOpen = true; s.lastSpeechAt = Date.now();
-        remCall('you', '…', false);
+        if (outside()) remCall('say', { you: '…' }); else remCall('you', '…', false);
         break;
       case 'rem:speech_stopped':
         s.uttOpen = false; s.lastSpeechAt = Date.now();
@@ -391,11 +406,13 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
       case 'rem:partial': {
         // Live text while he speaks; the final one is what Rem answers to.
         const text = typeof p.text === 'string' ? p.text : '';
-        if (!p.final) { remCall('you', text || '…', false); break; }
-        if (text) { remCall('you', text, true); s.server = 'think'; showState(); }
+        const out = outside();
+        if (!p.final) { if (out) remCall('say', { you: text || '…' }); else remCall('you', text || '…', false); break; }
+        if (text) { if (out) remCall('say', { you: text, youFinal: true }); else remCall('you', text, true); s.server = 'think'; showState(); }
         else {
           // Nothing worth answering (noise, a too-short hold): back to listening.
-          remCall('you', '', false);
+          if (out) remCall('say', { note: 'Nichts verstanden – halt mich gedrückt, solange du sprichst.' });
+          else remCall('you', '', false);
           if (s.server === 'think') { s.server = 'listen'; showState(); }
         }
         void syncMic();
@@ -416,7 +433,9 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
         }
         break;
       }
-      case 'rem:text': remCall('text', p.turn, p.text); break;
+      case 'rem:text':
+        if (outside()) remCall('say', { rem: p.text, done: true }); else remCall('text', p.turn, p.text);
+        break;
       case 'rem:card': remCall('card', p); break;
       case 'rem:panel': remCall('panel', p); break;
       case 'rem:sources': remCall('sources', p.urls); break;
@@ -442,7 +461,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
   // ── peers → Rem, while the room is open ──────────────────────────────────
   useEffect(() => {
     const t = setInterval(() => {
-      if (!s.open) return;
+      if (!s.open && !s.bg) return;
       for (const d of argsRef.current.peers()) send('rem:peers', { device: d.name, terminals: book.list(d.id, d.name, d.sessionIds) });
     }, PEERS_EVERY_MS);
     return () => clearInterval(t);
@@ -452,8 +471,8 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
   useEffect(() => {
     if (!remConn) return;
     return remConn.addStateListener((st) => {
-      if (st !== 'connected' || !s.open) return;
-      send('rem:open', { greet: false });
+      if (st !== 'connected' || (!s.open && !s.bg)) return;
+      send('rem:open', s.open ? { greet: false } : { greet: false, background: true });
       s.pending?.onReconnect();
     });
   }, [remConn, s, send]);
@@ -470,6 +489,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
   /** A new page (WebView recreated): it has no avatar and no room yet. */
   const pageReset = useCallback(() => {
     s.avatarSent = false;
+    if (s.bg && !s.open) { s.bg = false; send('rem:close'); }
     if (!s.open) return;
     s.open = false;
     stopVoice();

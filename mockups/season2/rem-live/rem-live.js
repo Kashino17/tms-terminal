@@ -130,32 +130,51 @@
     if (!circlePos) return;
     for (const n of [fab, bubble]) placeCircle(n, circlePos.fx * innerWidth, circlePos.fy * innerHeight);
   }
+  /** Holding the circle = talking to Rem (set below: demo or app). */
+  let onCircleHold = () => {};
+  const CIRCLE_HOLD_MS = 250;
   function draggableCircle(node) {
     let st = null, swallowClick = false;
     node.style.touchAction = 'none';
+    node.addEventListener('contextmenu', (e) => e.preventDefault());
     node.addEventListener('pointerdown', (e) => {
       if (e.button > 0) return;
       const r = node.getBoundingClientRect();
-      st = { id: e.pointerId, x: e.clientX, y: e.clientY, cx: r.left + r.width / 2, cy: r.top + r.height / 2, moved: false };
+      st = { id: e.pointerId, x: e.clientX, y: e.clientY, cx: r.left + r.width / 2, cy: r.top + r.height / 2, moved: false, held: false, timer: 0 };
+      try { node.setPointerCapture(e.pointerId); } catch (err) { /* already gone */ }
+      // Still after 250 ms (and not moved): a hold — talk until released.
+      const mine = st;
+      mine.timer = setTimeout(() => {
+        if (st !== mine || mine.moved) return;
+        mine.held = true; node.classList.add('is-holding');
+        onCircleHold(true, node);
+      }, CIRCLE_HOLD_MS);
     }, true);
     node.addEventListener('pointermove', (e) => {
-      if (!st || e.pointerId !== st.id) return;
+      if (!st || e.pointerId !== st.id || st.held) return;
       const dx = e.clientX - st.x, dy = e.clientY - st.y;
       if (!st.moved) {
         if (Math.hypot(dx, dy) < 8) return;   // below this it is a tap
-        st.moved = true; node.classList.add('is-drag');
+        st.moved = true; clearTimeout(st.timer); node.classList.add('is-drag');
         try { node.setPointerCapture(e.pointerId); } catch (err) { /* already gone */ }
       }
       placeCircle(node, st.cx + dx, st.cy + dy);
     }, true);
     const end = (e) => {
       if (!st || e.pointerId !== st.id) return;
-      if (st.moved) {
+      clearTimeout(st.timer);
+      if (st.held) {
+        node.classList.remove('is-holding');
+        onCircleHold(false, node);
+        swallowClick = true; setTimeout(() => { swallowClick = false; }, 400);
+      } else if (st.moved) {
         node.classList.remove('is-drag');
         const r = node.getBoundingClientRect();
         circlePos = { fx: (r.left + r.width / 2) / innerWidth, fy: (r.top + r.height / 2) / innerHeight };
         try { localStorage.setItem(POS_KEY, JSON.stringify(circlePos)); } catch (err) { /* no storage */ }
         applyCirclePos();
+        // The speech bubble follows the circle (it must never end up on top of it).
+        if (talk.classList.contains('is-on')) placeTalk();
         swallowClick = true; setTimeout(() => { swallowClick = false; }, 400);
       }
       st = null;
@@ -168,6 +187,61 @@
   draggableCircle(fab); draggableCircle(bubble);
   applyCirclePos();
   addEventListener('resize', applyCirclePos);
+
+  /* ---------- Sprechblase am Kreis: deine Worte, Rems Antwort, Senden-Countdown ---------- */
+  const talk = el('div', 'rl-talk', `<div class="rl-talk__you"><span class="rl-talk__who">Du</span><p></p></div><div class="rl-talk__rem"><span class="rl-talk__who">Rem</span><p></p></div><div class="rl-talk__confirm" hidden></div>`);
+  document.body.appendChild(talk);
+  const tq = { you: $('.rl-talk__you', talk), youP: $('.rl-talk__you p', talk), rem: $('.rl-talk__rem', talk), remP: $('.rl-talk__rem p', talk), conf: $('.rl-talk__confirm', talk) };
+  let talkHide = 0;
+  /** The circle on screen right now (the button, or the bubble while the room is minimized). */
+  const shownCircle = () => (bubble.classList.contains('is-on') ? bubble : fab);
+  /** Beside the circle, on the side away from the screen edge. */
+  function placeTalk() {
+    const r = shownCircle().getBoundingClientRect(), gap = 10;
+    const right = r.left + r.width / 2 > innerWidth / 2;
+    const below = r.top + r.height / 2 < innerHeight * 0.3;
+    Object.assign(talk.style, {
+      left: right ? 'auto' : r.right + gap + 'px', right: right ? innerWidth - r.left + gap + 'px' : 'auto',
+      top: below ? r.top + 'px' : 'auto', bottom: below ? 'auto' : innerHeight - r.bottom + 'px',
+      maxWidth: Math.min(300, (right ? r.left : innerWidth - r.right) - gap - 12) + 'px',
+    });
+    talk.classList.toggle('is-right', right);
+  }
+  function talkShow() { clearTimeout(talkHide); placeTalk(); talk.classList.add('is-on'); }
+  function talkFade(ms) { clearTimeout(talkHide); talkHide = setTimeout(() => { talk.classList.remove('is-on'); }, ms); }
+  /**
+   * Outside the room: what he said (live grey → final bright) and what Rem answers.
+   * you: a new utterance replaces the old exchange. rem: her words, piece by piece. done: fades 4 s later.
+   */
+  function talkSay({ you, youFinal, rem, done, note } = {}) {
+    talkShow();
+    if (typeof note === 'string') {
+      // A short hint on its own (too short, old Mac, no connection).
+      tq.you.hidden = false; tq.you.classList.remove('is-live'); tq.you.classList.add('is-note'); tq.youP.textContent = note;
+      tq.rem.hidden = true; tq.remP.textContent = ''; tq.conf.hidden = true;
+      talkFade(4000);
+      return;
+    }
+    if (typeof you === 'string') tq.you.classList.remove('is-note');
+    if (typeof you === 'string') {
+      tq.you.hidden = false; tq.youP.textContent = you || '…'; tq.you.classList.toggle('is-live', !youFinal);
+      if (!youFinal) { tq.rem.hidden = true; tq.remP.textContent = ''; tq.conf.hidden = true; }
+    }
+    if (typeof rem === 'string' && rem) { tq.rem.hidden = false; tq.remP.textContent = (tq.remP.textContent ? tq.remP.textContent + ' ' : '') + rem; }
+    if (done) talkFade(4000);
+  }
+  /** Verbatim words about to go to a terminal: 3 s to stop them with ✕. */
+  function talkConfirm({ name, text, secs = 3 }, onDone) {
+    talkShow();
+    tq.conf.hidden = false;
+    tq.conf.innerHTML = `<div class="rl-talk__to">${ic('quote', 2.2)} an ${esc(name)}</div><div class="rl-talk__text">${esc(text)}</div><div class="rl-talk__bar"><i style="--t:${secs}s"></i></div><button class="rl-talk__x" aria-label="Nicht senden">${ic('x', 2.4)}</button>`;
+    let settled = false;
+    const done = (ok) => { if (settled) return; settled = true; clearTimeout(t); tq.conf.classList.toggle('is-stopped', !ok); onDone(ok); };
+    const t = setTimeout(() => done(true), secs * 1000);
+    $('.rl-talk__x', tq.conf).addEventListener('click', (e) => { e.stopPropagation(); done(false); });
+    return () => done(false);
+  }
+  addEventListener('resize', () => { if (talk.classList.contains('is-on')) placeTalk(); });
 
   const q = {
     cards: $('.rl-cards', room), stage: $('.rl-stage', room), ava: $('.rl-ava', room), canvas: $('canvas', room),
@@ -899,6 +973,8 @@
      ========================================================================== */
   function installLive() {
     const out = (type, payload) => { try { window.__remOut && window.__remOut(type, payload || {}); } catch (e) { /* noop */ } };
+    // Holding the circle (outside the room) = talk; the bubble shows "…" at once, RN fills it.
+    onCircleHold = (down) => { if (down) talkSay({ you: '' }); out('hold', { down, where: 'circle' }); };
     let terms = [];
     let avatarReady = null;
     const PALETTE = ['#e8590c', '#1971c2', '#2f9e44', '#9c36b5', '#c2255c', '#0c8599', '#e67700', '#5f3dc4'];
@@ -1023,6 +1099,11 @@
 
     /* ---- verbatim: show the exact words, 3 s to stop them ---- */
     function liveConfirm(c) {
+      if (!room.classList.contains('is-open')) {
+        // Outside the room: the bar sits at the circle's speech bubble.
+        talkConfirm({ name: c.target.name, text: c.text }, (ok) => out('confirm', { id: c.id, ok }));
+        return;
+      }
       const el_ = liveCard({ terminal: c.target.id, name: c.target.name, device: c.target.device, tag: 'wörtlich', tagKind: 'info', body: '' });
       el_.querySelector('.rl-card__more').innerHTML = `<div class="rl-verb"><div class="rl-verb__label">${ic('quote', 2.2)} Wörtlich</div><div class="rl-verb__text">${esc(c.text)}</div><div class="rl-verb__bar"><svg class="rl-ring" viewBox="0 0 26 26" style="--t:3s"><circle class="bg" cx="13" cy="13" r="11"/><circle class="fg" cx="13" cy="13" r="11"/></svg><span class="rl-verb__hint">sendet in 3 s …</span><button class="rl-btn" data-stop>${ic('stop', 2)} Stopp</button></div></div>`;
       el_.classList.add('is-focus'); syncCards();
@@ -1139,6 +1220,8 @@
       text: (turn, t) => speakPiece({ turn, text: t, ms: t.length * 60, envelope: [] }),
       you: liveYou,
       holding: liveHolding,
+      /** Outside the room: the speech bubble beside the circle. */
+      say: talkSay,
       level: (v) => { if (room.dataset.state !== 'listen') return; room.classList.toggle('is-hearing', v > 0.08); q.orbBars.forEach((b, i) => b.style.setProperty('--h', Math.min(1, v * (0.6 + ((i * 37) % 10) / 12)).toFixed(2))); },
       card: liveCard,
       panel: livePanel,
@@ -1167,6 +1250,47 @@
   /* ---------- Start der Seite: echte App entsperrt, Terminals offen ---------- */
   window.RemLive = { open: enter, minimize, step: (i) => { resetScene(); runFrom(i); }, skip, get stepIdx() { return stepIdx; }, get model() { return model; }, fit };
   if (LIVE) { installLive(); return; }
+
+  /* ---------- Demo: den Kreis halten (der Mac wird nachgespielt) ---------- */
+  const HOLD_DEMOS = [
+    { you: 'Was macht Game Build gerade?', rem: ['Game Build baut noch,', 'die Tests laufen gerade.', 'Ich sag dir Bescheid, wenn es fertig ist.'] },
+    { you: 'Schreib an Pinterest: Mach mit dem Export weiter.', send: { name: 'Pinterest', text: 'Mach mit dem Export weiter.' } },
+    { you: 'Ist bei Improve LP was offen?', rem: ['Ja, Improve LP wartet auf eine Freigabe:', 'Er will die Datei package.json ändern.', 'Soll ich Ja drücken?'] },
+  ];
+  let holdDemo = 0, holdTimers = [], holdWords = 0, holdCase = null, cancelSend = null;
+  const holdLater = (ms, f) => holdTimers.push(setTimeout(f, ms));
+  function stopHoldDemo() { holdTimers.forEach(clearTimeout); holdTimers = []; }
+  onCircleHold = (down) => {
+    if (down) {
+      stopHoldDemo(); if (cancelSend) { cancelSend(); cancelSend = null; }
+      holdCase = HOLD_DEMOS[holdDemo++ % HOLD_DEMOS.length]; holdWords = 0;
+      talkSay({ you: '' });
+      // While held, the live words come in like the Mac's partials (~every 350 ms).
+      const words = holdCase.you.split(' ');
+      const tick = () => { if (holdWords >= words.length) return; holdWords++; talkSay({ you: words.slice(0, holdWords).join(' ') }); holdLater(320, tick); };
+      holdLater(450, tick);
+      return;
+    }
+    stopHoldDemo();
+    const c = holdCase;
+    if (!c || holdWords < 2) {
+      // Released too early: nothing heard.
+      talkSay({ note: 'Zu kurz – halt mich gedrückt, solange du sprichst.' });
+      return;
+    }
+    talkSay({ you: c.you, youFinal: true });
+    if (c.send) {
+      holdLater(500, () => {
+        talkSay({ rem: 'Okay, ich schick ihm genau das:' });
+        cancelSend = talkConfirm(c.send, (ok) => {
+          cancelSend = null;
+          holdLater(250, () => talkSay({ rem: ok ? `Erledigt, ${c.send.name} hat deine Antwort.` : 'Okay, ich hab nichts geschickt.', done: true }));
+        });
+      });
+      return;
+    }
+    c.rem.forEach((piece, i) => holdLater(700 + i * 1300, () => talkSay({ rem: piece, done: i === c.rem.length - 1 })));
+  };
   setTimeout(() => {
     try { window.unlockApp && unlockApp(); window.goToTerminals && goToTerminals(); window.setDockPage && setDockPage('term'); } catch (e) { /* noop */ }
     initAvatar().then(() => { renderRadar(); if (/[?&]room=1/.test(location.search)) { open(); q.start.classList.remove('is-gone'); } });

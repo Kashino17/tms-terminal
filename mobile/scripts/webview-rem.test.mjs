@@ -119,6 +119,65 @@ if (!PW) {
     } finally { await browser.close(); }
   });
 
+  test('Kreis halten spricht, kurzes Ziehen verschiebt, Tipp öffnet', async () => {
+    const { browser, page, errors } = await boot();
+    try {
+      await press(page, '.rl-fab', 700);
+      assert.deepEqual(await holds(page), [{ down: true, where: 'circle' }, { down: false, where: 'circle' }]);
+      assert.equal(await page.evaluate(() => window.__posts.includes('rem:open')), false, 'Halten öffnet den Raum nicht');
+      const before = await page.evaluate(() => document.querySelector('.rl-fab').getBoundingClientRect().left);
+      await drag(page, '.rl-fab', -120, 0);
+      const after = await page.evaluate(() => document.querySelector('.rl-fab').getBoundingClientRect().left);
+      assert.ok(before - after > 80, `verschoben: ${before} → ${after}`);
+      assert.equal((await holds(page)).length, 2, 'Ziehen ist kein Halten');
+      assert.equal(await page.evaluate(() => window.__posts.includes('rem:open')), false, 'Ziehen öffnet nicht');
+      await tap(page, '.rl-fab');
+      await page.waitForTimeout(400);
+      assert.equal(await page.evaluate(() => window.__posts.includes('rem:open')), true, 'Tipp öffnet den Raum');
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+  });
+
+  test('Sprechblase zeigt Live-Text und Rems Antwort, blendet 4 s danach aus', async () => {
+    const { browser, page, errors } = await boot();
+    try {
+      const st = () => page.evaluate(() => {
+        const t = document.querySelector('.rl-talk');
+        return { on: t.classList.contains('is-on'), you: t.querySelector('.rl-talk__you p').textContent, live: t.querySelector('.rl-talk__you').classList.contains('is-live'), rem: t.querySelector('.rl-talk__rem').hidden ? '' : t.querySelector('.rl-talk__rem p').textContent };
+      });
+      await page.evaluate(() => window.TMSBridge.remCall('say', [{ you: 'Was macht', youFinal: false }]));
+      assert.deepEqual(await st(), { on: true, you: 'Was macht', live: true, rem: '' });
+      await page.evaluate(() => window.TMSBridge.remCall('say', [{ you: 'Was macht Game Build?', youFinal: true }]));
+      await page.evaluate(() => window.TMSBridge.remCall('say', [{ rem: 'Game Build baut noch.' }]));
+      await page.evaluate(() => window.TMSBridge.remCall('say', [{ rem: 'Ich sag Bescheid.' }]));
+      assert.deepEqual(await st(), { on: true, you: 'Was macht Game Build?', live: false, rem: 'Game Build baut noch. Ich sag Bescheid.' });
+      await page.evaluate(() => window.TMSBridge.remCall('say', [{ done: true }]));
+      await page.waitForTimeout(3000);
+      assert.equal((await st()).on, true, 'noch sichtbar nach 3 s');
+      await page.waitForTimeout(1500);
+      assert.equal((await st()).on, false, 'nach 4 s weg');
+      // A note (old Mac, too short) stands alone.
+      await page.evaluate(() => window.TMSBridge.remCall('say', [{ note: 'Zu kurz – halt mich gedrückt, solange du sprichst.' }]));
+      const n = await st();
+      assert.equal(n.on, true); assert.match(n.you, /Zu kurz/); assert.equal(n.rem, '');
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+  });
+
+  test('Raum zu: wörtliches Senden zeigt die Leiste an der Sprechblase, ✕ stoppt', async () => {
+    const { browser, page, errors } = await boot();
+    try {
+      await page.evaluate(() => window.TMSBridge.remCall('confirm', [{ id: 'c1', text: 'Mach weiter.', target: { id: 't1', name: 'Pinterest', device: 'Mac' } }]));
+      await page.waitForTimeout(200);
+      const shown = await page.evaluate(() => ({ on: document.querySelector('.rl-talk').classList.contains('is-on'), text: document.querySelector('.rl-talk__text')?.textContent }));
+      assert.deepEqual(shown, { on: true, text: 'Mach weiter.' });
+      await tap(page, '.rl-talk__x');
+      const sent = await page.evaluate(() => window.__msgs.filter((m) => m.type === 'rem:confirm').map((m) => m.payload));
+      assert.deepEqual(sent, [{ id: 'c1', ok: false }]);
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+  });
+
   test('minimiert: ein Fingertipp auf die Rem-Blase öffnet den Raum wieder', async () => {
     const { browser, page, errors } = await boot();
     try {
