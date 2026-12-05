@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Fluessiger: Rems Figur hat nach dem ersten Oeffnen ununterbrochen im Hintergrund weitergezeichnet (rund 24 000 Zeichenaufrufe pro Sekunde, auch bei geschlossenem Raum) - die ganze App ruckelte beim Oeffnen, Schliessen und Wechseln. Jetzt zeichnet sie nur, solange man sie sieht (Raum offen oder Blase). Enthaelt alles aus v1.167.2 (Rem-Blase bleibt, Rem hoert nach Aussetzern wieder zu)." \
+            --notes "Rem-Diagnose: die App meldet jetzt an den Mac, wann und warum das Mikrofon an- oder ausgeht und wenn es nicht starten kann; der Mac protokolliert, wann Rems Raum oder die Blase auf- und zugeht. Damit lassen sich die restlichen Haenger von Rem genau finden. Enthaelt alles aus v1.167.3." \
             --latest

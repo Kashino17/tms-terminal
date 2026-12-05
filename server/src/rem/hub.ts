@@ -204,8 +204,8 @@ export function createRemConnection(send0: (m: Out) => void, deps: HubDeps = DEF
       if (!msg.type.startsWith('rem:')) return false;
       const p = (msg.payload ?? {}) as Record<string, unknown>;
       switch (msg.type) {
-        case 'rem:open': { deps.prewarm?.(); background = p.background === true; quiet = p.announce === false; const s = get(); s.open(p.greet === true); openRooms.set(s, background); roomsChanged(); break; }
-        case 'rem:close': voiceNow.stopped(); closeRoom(); break;
+        case 'rem:open': { deps.prewarm?.(); background = p.background === true; quiet = p.announce === false; log(`[rem] room open (${background ? 'bubble' : 'app'}${quiet ? ', quiet' : ''})`); const s = get(); s.open(p.greet === true); openRooms.set(s, background); roomsChanged(); break; }
+        case 'rem:close': log('[rem] room closed'); voiceNow.stopped(); closeRoom(); break;
         case 'rem:type': if (typeof p.text === 'string') get().hear(p.text.slice(0, 4000)); break;
         case 'rem:stop': voiceNow.stopped(); session?.stop(); break;
         case 'rem:played': if (typeof p.seq === 'number') { voiceNow.played(p.seq); session?.played(p.seq); } break;

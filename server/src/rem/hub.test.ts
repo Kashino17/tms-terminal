@@ -162,3 +162,13 @@ test('rem:log vom Handy landet im Server-Log (einzeilig, gekürzt)', () => {
   assert.equal(logs[0], '[rem] phone: RemMic start failed: busy zweite Zeile');
   assert.ok(logs[1].length <= 13 + 300);
 });
+
+test('Raum auf/zu steht im Log (Vordergrund oder Blase)', () => {
+  const { s } = stub();
+  const logs: string[] = [];
+  const c = createRemConnection(() => {}, { session: () => s, setPeers: () => {}, log: (l) => logs.push(l) });
+  c.handle({ type: 'rem:open', payload: { greet: false } });
+  c.handle({ type: 'rem:close' });
+  c.handle({ type: 'rem:open', payload: { background: true, announce: false } });
+  assert.deepEqual(logs.filter((l) => /room/.test(l)), ['[rem] room open (app)', '[rem] room closed', '[rem] room open (bubble, quiet)']);
+});

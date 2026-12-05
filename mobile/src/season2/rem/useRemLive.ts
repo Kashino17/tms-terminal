@@ -91,6 +91,8 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     pieces: new Map<number, RemSpeechMsg>(),
     // microphone
     rec: null as { stop(): Promise<void> } | null,
+    /** The last mic plan (logged on change). */
+    lastPlan: 'off' as string,
     uri: null as string | null,
     upload: null as DictationUpload | null,
     /** The finished utterance, waiting for its transcript. */
@@ -277,16 +279,24 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     try {
       for (let i = 0; i < 4; i++) {
         const want = plan();
+        if (want !== s.lastPlan) {
+          // Every change of what the mic should do, with why: the Mac's log is the only view of it.
+          phoneLog(`mic ${s.lastPlan}→${want} (server ${s.server}, playing ${s.playing}, open ${s.open}, min ${s.minimized}, muted ${s.muted}, aec ${aecWorks}, rec ${s.rec ? s.recMode : 'none'})`);
+          s.lastPlan = want;
+        }
         if (s.rec && want !== s.recMode) {
           // What was said goes to the Mac: a released hold, or the room moving on (Rem thinks, speaks).
           // Muted, minimized, closed: dropped. The phone's own VAD sends only a started utterance.
           const keep = s.recMode === 'legacy' ? !!s.speechAt : s.recMode === 'ptt' || (s.open && !s.minimized && !s.muted);
           await stopRecording(keep);
-        } else if (!s.rec && want !== 'off') await startRecording(want).catch(() => {});
+        } else if (!s.rec && want !== 'off') {
+          await startRecording(want).catch((e: Error) => { phoneLog(`mic start (${want}) failed: ${e?.message ?? e}`); });
+          if (!s.rec) break;   // did not start (no permission, no Mac, error): no retry loop
+        }
         else break;
       }
     } finally { s.micBusy = false; }
-  }, [s, plan, startRecording, stopRecording]);
+  }, [s, plan, startRecording, stopRecording, phoneLog]);
 
   // ── Rem's voice ──────────────────────────────────────────────────────────
   const showState = useCallback(() => {
