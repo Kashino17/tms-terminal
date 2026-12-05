@@ -269,6 +269,17 @@ body.rl-open .rl-fab, body.rl-bg .rl-fab { opacity: 0; pointer-events: none; tra
   transition: box-shadow .09s linear;
 }
 .rl-orb > svg { width: 28px; height: 28px; color: #120d24; transition: opacity .25s; }
+/* Hold to talk: no text selection / callout on a long press (Android WebView), a clear "held" look. */
+.rl-orb { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.rl.is-holding .rl-orb { transform: scale(1.08); box-shadow: 0 0 0 calc(10px + var(--lvl, 0) * 16px) color-mix(in srgb, var(--rl-listen) 30%, transparent), 0 10px 34px color-mix(in srgb, var(--rl-listen) 45%, transparent); }
+.rl-orb__hint {
+  position: absolute; bottom: calc(100% + 12px); left: 50%; transform: translateX(-50%); white-space: nowrap; pointer-events: none;
+  padding: 5px 10px; border-radius: 10px; background: #1c1830; border: 1px solid rgba(255,255,255,.12); color: #e9e4ff; font: 600 12px/1.2 inherit;
+}
+.rl-orb__hint[hidden] { display: none; }
+/* Live words while he speaks: grey until the final text. */
+.rl-you.is-live { color: rgba(227, 237, 255, .58); }
+.rl-sub.is-live .rl-sub__t { opacity: .6; }
 .rl-orb__bars { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 3px; opacity: 0; transition: opacity .25s; }
 .rl.is-hearing .rl-orb__bars { opacity: 1; }
 .rl.is-hearing .rl-orb > svg { opacity: 0; }

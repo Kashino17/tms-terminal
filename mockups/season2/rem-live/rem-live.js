@@ -96,7 +96,7 @@
     <footer class="rl-ctrl">
       <button class="rl-iconbtn" data-act="kb" aria-label="Tippen statt sprechen">${ic('kb')}</button>
       <button class="rl-iconbtn" data-act="mute" aria-label="Mikro stumm">${ic('mic')}</button>
-      <button class="rl-orb" data-act="orb" aria-label="Mit Rem sprechen"><span class="rl-orb__ring"></span>${ic('mic', 2.2)}<span class="rl-orb__bars">${'<i></i>'.repeat(5)}</span></button>
+      <button class="rl-orb" data-act="orb" aria-label="Mit Rem sprechen – zum Sprechen halten"><span class="rl-orb__ring"></span>${ic('mic', 2.2)}<span class="rl-orb__bars">${'<i></i>'.repeat(5)}</span><span class="rl-orb__hint" hidden></span></button>
       <button class="rl-iconbtn" data-act="overview" aria-label="Übersicht">${ic('grid')}</button>
       <button class="rl-iconbtn" data-act="end" aria-label="Gespräch beenden">${ic('end', 2.2)}</button>
     </footer>
@@ -1011,10 +1011,13 @@
     function liveYou(text, final) {
       if (!text) { fadeYou(); return; }
       q.you.hidden = false; q.you.classList.remove('is-gone');
+      // While he speaks the words come grey (live, may still change); the final text is bright.
+      q.you.classList.toggle('is-live', !final);
       const words = text.split(/\s+/).filter(Boolean).map((w) => ({ w }));
       renderWords(q.youP, words).forEach((s) => s.classList.add('on'));
       q.sub.className = 'rl-sub is-you is-on'; q.sub.innerHTML = '<span class="rl-sub__who">Du</span><span class="rl-sub__t"></span>';
       renderWords($('.rl-sub__t', q.sub), words).forEach((s) => s.classList.add('on'));
+      q.sub.classList.toggle('is-live', !final);
       if (final) setState('think');
     }
 
@@ -1057,11 +1060,45 @@
       liveYou(text, true); out('type', { text });
     });
 
+    /* ---- hold the orb to talk (a short tap stays a tap) ---- */
+    const orb = $('[data-act="orb"]', room);
+    const hint = $('.rl-orb__hint', room);
+    const HOLD_MS = 250;
+    let holdTimer = null, held = false, swallowClick = false;
+    function showHint(text, ms) {
+      hint.textContent = text; hint.hidden = false;
+      clearTimeout(showHint.t); if (ms) showHint.t = setTimeout(() => { hint.hidden = true; }, ms);
+    }
+    orb.addEventListener('pointerdown', (e) => {
+      held = false; clearTimeout(holdTimer);
+      try { orb.setPointerCapture(e.pointerId); } catch (err) { /* gone */ }
+      holdTimer = setTimeout(() => { holdTimer = null; held = true; out('hold', { down: true, where: 'orb' }); }, HOLD_MS);
+    });
+    const releaseOrb = () => {
+      if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
+      if (!held) return;
+      held = false; swallowClick = true;
+      out('hold', { down: false, where: 'orb' });
+    };
+    orb.addEventListener('pointerup', releaseOrb);
+    orb.addEventListener('pointercancel', releaseOrb);
+    orb.addEventListener('contextmenu', (e) => e.preventDefault());
+    function liveHolding(on) {
+      room.classList.toggle('is-holding', !!on);
+      if (on) showHint('Loslassen zum Senden', 0); else hint.hidden = true;
+    }
+    /** Once: tell him the orb can be held. */
+    function holdHintOnce() {
+      try { if (localStorage.getItem('rem-hold-hint')) return; localStorage.setItem('rem-hold-hint', '1'); } catch (e) { return; }
+      setTimeout(() => showHint('Halten zum Sprechen', 4000), 1200);
+    }
+
     /* ---- controls ---- */
     let muted = false;
     room.addEventListener('click', (e) => {
       const b = e.target.closest('[data-act]'); if (!b) return;
       const a = b.dataset.act;
+      if (a === 'orb' && swallowClick) { swallowClick = false; return; }
       if (a === 'orb') { if (room.dataset.state === 'speak' || room.dataset.state === 'think') { stopPiece(); out('stop'); setState('listen'); } else if (muted) { muted = false; const m = $('[data-act="mute"]', room); m.classList.remove('is-off'); m.innerHTML = ic('mic'); out('mic', { muted }); } }
       else if (a === 'mute') { muted = b.classList.contains('is-off'); out('mic', { muted }); }
       else if (a === 'kb') { typeBox.classList.toggle('is-on'); if (typeBox.classList.contains('is-on')) typeBox.querySelector('input').focus(); }
@@ -1080,6 +1117,7 @@
       else if (avatarReady === null) startAvatar();
       else face('smile');
       if (isWide()) overview(true);
+      holdHintOnce();
       out('open');
     }
     function liveClose() {
@@ -1100,6 +1138,7 @@
       stop: stopPiece,
       text: (turn, t) => speakPiece({ turn, text: t, ms: t.length * 60, envelope: [] }),
       you: liveYou,
+      holding: liveHolding,
       level: (v) => { if (room.dataset.state !== 'listen') return; room.classList.toggle('is-hearing', v > 0.08); q.orbBars.forEach((b, i) => b.style.setProperty('--h', Math.min(1, v * (0.6 + ((i * 37) % 10) / 12)).toFixed(2))); },
       card: liveCard,
       panel: livePanel,

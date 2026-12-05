@@ -36,8 +36,9 @@ if (!PW) {
     // Like useRemLive: hands out the avatar, echoes minimize back to the page.
     await page.addInitScript(() => {
       window.__posts = [];
+      window.__msgs = [];
       window.ReactNativeWebView = { postMessage: (s) => {
-        const m = JSON.parse(s); window.__posts.push(m.type);
+        const m = JSON.parse(s); window.__posts.push(m.type); window.__msgs.push(m);
         if (m.type === 'rem:needAvatar') setTimeout(() => window.__giveAvatar && window.__giveAvatar(), 20);
         if (m.type === 'rem:minimize') setTimeout(() => window.TMSBridge.remCall('minimize', []), 20);
       } };
@@ -67,6 +68,56 @@ if (!PW) {
     await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
     await page.waitForTimeout(500);
   }
+
+  /** A finger that stays down for `ms` (touch events via CDP). */
+  async function press(page, sel, ms) {
+    const c = await center(page, sel);
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: c.x, y: c.y, id: 1 }] });
+    await page.waitForTimeout(ms);
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await page.waitForTimeout(300);
+  }
+  const holds = (page) => page.evaluate(() => window.__msgs.filter((m) => m.type === 'rem:hold').map((m) => m.payload));
+
+  test('Orb halten → rem:hold down, loslassen → up; ein kurzer Tipp bleibt ein Tipp', async () => {
+    const { browser, page, errors } = await boot();
+    try {
+      await tap(page, '.rl-fab');
+      await page.waitForTimeout(2500);
+      await press(page, '.rl-orb', 700);
+      assert.deepEqual(await holds(page), [{ down: true, where: 'orb' }, { down: false, where: 'orb' }]);
+      // While Rem speaks a short tap still interrupts her — and is no hold.
+      await page.evaluate(() => window.TMSBridge.remCall('setState', ['speak']));
+      const before = await page.evaluate(() => window.__posts.filter((t) => t === 'rem:stop').length);
+      await press(page, '.rl-orb', 80);
+      assert.equal((await holds(page)).length, 2, 'kein neues Halten');
+      assert.equal(await page.evaluate(() => window.__posts.filter((t) => t === 'rem:stop').length), before + 1, 'Tipp unterbricht');
+      // Held: the orb shows it.
+      await page.evaluate(() => window.TMSBridge.remCall('holding', [true]));
+      assert.equal(await page.evaluate(() => document.querySelector('.rl').classList.contains('is-holding')), true);
+      await page.evaluate(() => window.TMSBridge.remCall('holding', [false]));
+      assert.equal(await page.evaluate(() => document.querySelector('.rl').classList.contains('is-holding')), false);
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+  });
+
+  test('Live-Text: während er spricht grau, das Endergebnis hell', async () => {
+    const { browser, page, errors } = await boot();
+    try {
+      await tap(page, '.rl-fab');
+      await page.waitForTimeout(2500);
+      await page.evaluate(() => window.TMSBridge.remCall('you', ['Was läuft gerade bei', false]));
+      const live = await page.evaluate(() => ({ cls: document.querySelector('.rl-you').classList.contains('is-live'), text: document.querySelector('.rl-you p').textContent }));
+      assert.equal(live.cls, true);
+      assert.match(live.text, /Was läuft gerade bei/);
+      await page.evaluate(() => window.TMSBridge.remCall('you', ['Was läuft gerade bei Improve LP?', true]));
+      const fin = await page.evaluate(() => ({ cls: document.querySelector('.rl-you').classList.contains('is-live'), text: document.querySelector('.rl-you p').textContent }));
+      assert.equal(fin.cls, false);
+      assert.match(fin.text, /Improve LP\?/);
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+  });
 
   test('minimiert: ein Fingertipp auf die Rem-Blase öffnet den Raum wieder', async () => {
     const { browser, page, errors } = await boot();
