@@ -457,3 +457,17 @@ export function showIntent<T>(utterance: string, resolve: (name: string) => T | 
 const SHOW_CLAIM_RE = /\b(?:ich\s+zeig(?:e|'s|s)?\b|zeig(?:e)?\s+ich\b|ich\s+(?:mach|öffne)(?:\s+(?:dir|es|das|den|ihn|die))*\s+(?:auf|mal)\b|ich\s+öffne\b|hier\s+siehst\s+du\b|schau\s+(?:mal\s+)?(?:hier|rein)\b|hab(?:e)?\s+(?:dir\s+)?(?:\S+\s+){0,3}(?:geöffnet|aufgemacht)\b)/i;
 /** "Ich zeig's dir", "Schau mal hier": she says she shows something (the server then really does). */
 export function claimsShow(sentence: string): boolean { return SHOW_CLAIM_RE.test(sentence); }
+
+/** What his words over her voice mean (06.12.: two words of any kind stopped her dead). */
+export type Overlap = 'ack' | 'laugh' | 'stop' | 'talk' | 'unsure';
+const ACK = new Set(['mhm', 'hm', 'hmm', 'mhmm', 'ja', 'jaja', 'jap', 'jo', 'genau', 'okay', 'ok', 'stimmt', 'richtig', 'ah', 'aha', 'achso', 'klar', 'sicher', 'cool', 'nice', 'krass', 'echt', 'wow', 'oh']);
+const STOP = new Set(['warte', 'wart', 'stopp', 'stop', 'moment', 'halt', 'nein', 'sekunde', 'momentchen']);
+const LAUGH_RE = /^(ha|hi|he)+$/;
+export function overlapKind(text: string): Overlap {
+  const words = text.toLowerCase().split(/[^\p{L}]+/u).filter(Boolean);
+  if (!words.length) return 'unsure';
+  if (words.every((w) => LAUGH_RE.test(w))) return 'laugh';
+  if (STOP.has(words[0])) return 'stop';
+  if (words.every((w) => ACK.has(w))) return 'ack';
+  return words.length >= 3 ? 'talk' : 'unsure';
+}

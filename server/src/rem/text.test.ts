@@ -123,7 +123,7 @@ test('claimsMachine: Rem über sich als Maschine (Feld-Log 05.12.) — Arbeit ü
     assert.equal(claimsMachine(s), false, s);
 });
 
-import { forwardIntent, echoOfRecent, wantsVerbatim, verbatimMessage, dictatedMessage } from './text';
+import { forwardIntent, echoOfRecent, wantsVerbatim, verbatimMessage, dictatedMessage, overlapKind } from './text';
 const T = ['Truscon', 'Improve LP', 'Rems room'];
 const res = (n: string) => T.find((t) => t.toLowerCase().replace(/\s/g, '') === n.toLowerCase().replace(/[^a-z]/g, '')) ?? null;
 
@@ -214,4 +214,13 @@ test('wantsVerbatim / verbatimMessage / dictatedMessage', () => {
   assert.equal(verbatimMessage('Sag Claude wörtlich: mach die Tests grün', null), 'Mach die Tests grün');
   assert.equal(dictatedMessage('Kannst du Pinterest Scraper bitte ausrichten: der Preis passt so.'), 'Der Preis passt so.');
   assert.equal(dictatedMessage('Okay: das klingt gut'), null, 'Doppelpunkt ohne Senden-Wort ist kein Diktat');
+});
+
+// Reinreden (06.12.): "mhm" lässt sie weiterreden, "warte" stoppt, Inhalt unterbricht.
+test('overlapKind: Bestätigung, Lachen, Stopp, echtes Reinreden, unklar', () => {
+  for (const t of ['mhm', 'ja ja', 'Genau.', 'okay, stimmt', 'ah krass']) assert.equal(overlapKind(t), 'ack', t);
+  for (const t of ['haha', 'Hihi.']) assert.equal(overlapKind(t), 'laugh', t);
+  for (const t of ['warte mal', 'Stopp!', 'Moment', 'nein nein']) assert.equal(overlapKind(t), 'stop', t);
+  for (const t of ['Ja, genau, aber mach das anders', 'Was meinst du damit?']) assert.equal(overlapKind(t), 'talk', t);
+  for (const t of ['Pinterest', '']) assert.equal(overlapKind(t), 'unsure', t);
 });
