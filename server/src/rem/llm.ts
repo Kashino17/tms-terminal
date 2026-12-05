@@ -75,6 +75,36 @@ export async function spokeToSomeoneElse(model: string, context: string, heard: 
   }
 }
 
+export type Backchannel = 'none' | 'mhm' | 'ah' | 'laugh' | 'wow' | 'oh_no' | 'aww';
+const BACKCHANNELS: Backchannel[] = ['mhm', 'ah', 'laugh', 'wow', 'oh_no', 'aww'];
+const BACKCHANNEL_SYS = `Kadir erzählt Rem gerade etwas und macht eine kurze Pause mitten im Erzählen. Rem ist seine Freundin/Vertraute. Welcher kurze Laut von Rem passt jetzt als Zuhören, ohne ihn zu unterbrechen?
+mhm = neutral zuhören, ah = sie versteht/erkennt etwas, laugh = es ist witzig, wow = erstaunlich/beeindruckend, oh_no = schlimm/ärgerlich/Pech, aww = süß/rührend/traurig, none = lieber still (er gibt eine Anweisung, eine Frage an sie, oder ein Laut würde stören).
+Antworte nur mit einem Wort: mhm, ah, laugh, wow, oh_no, aww oder none.`;
+
+/** Her listening sound for a pause in his telling (a parallel slot of LM Studio; too slow → none). */
+export async function backchannelKind(model: string, context: string, partial: string, timeoutMs = 700, fetchImpl: typeof fetch = fetch): Promise<Backchannel> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(`${LMSTUDIO}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model, temperature: 0, reasoning_effort: 'none', max_tokens: 4,
+        messages: [{ role: 'system', content: BACKCHANNEL_SYS }, { role: 'user', content: `${context ? `Bisher:\n${context}\n\n` : ''}Er erzählt gerade: „${partial}“` }],
+      }),
+      signal: ctl.signal,
+    });
+    const j = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const w = (j.choices?.[0]?.message?.content ?? '').trim().toLowerCase().replace(/[^a-z_]/g, '');
+    return (BACKCHANNELS as string[]).includes(w) ? (w as Backchannel) : 'none';
+  } catch {
+    return 'none';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 const BRIEF_SYS = `Du fasst für eine Assistentin zusammen, was in einem Terminal zuletzt passiert ist (dort arbeitet meist eine KI wie Claude für den Nutzer).
 Schreib höchstens 2 kurze Sätze auf Deutsch: was zuletzt erledigt oder herausgefunden wurde (mit den wichtigen Zahlen und Namen), und was gerade läuft oder worauf es wartet (Freigabe, Frage, Test).
 Keine Pfade, keine Befehle, kein Markdown, keine Einleitung.`;

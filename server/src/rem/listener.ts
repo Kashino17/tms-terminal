@@ -38,6 +38,8 @@ export interface ListenerDeps {
   duck?(on: boolean): void;
   /** He laughed over her words: she laughs along briefly and goes on. */
   react?(kind: 'laugh'): void;
+  /** A pause inside a longer telling of his (hands-free, not over her voice): room for her "mhm". */
+  pause?(text: string, spokeMs: number): void;
   /** His voice: how much an utterance sounds like him (null: unknown). Hands-free only. */
   voice?: VoiceId | null;
   /** Measures her echo per answer; interrupting only once it is armed (spec). */
@@ -54,6 +56,8 @@ const PARTIAL_MS = 500;
 /** Inner pause that freezes the text before it (not transcribed again). */
 const FREEZE_PAUSE_FRAMES = Math.ceil(350 / 32);
 const SPEECH_PROB = 0.5;
+/** Her "mhm" only into a telling of at least this much speech (not into short commands). */
+const BACKCHANNEL_AFTER_SECS = 4;
 const SILENCE_PROB = 0.35;
 /** Less audio than this is not worth a Whisper run. */
 const MIN_SAMPLES = 0.3 * RATE;
@@ -97,6 +101,8 @@ interface Utt {
   ducked?: boolean;
   /** She already laughed along with it. */
   laughed?: boolean;
+  /** First silent frame of the pause already reported (one event per pause). */
+  pauseFrame?: number;
 }
 
 interface Rec {
@@ -300,7 +306,36 @@ export class RemListener {
       for (const ev of r.turns.feed(probs, atMs)) await this.onTurn(r, ev, s);
     }
     if (live && r.utt && this.deps.now() - r.utt.lastPartialAt >= PARTIAL_MS) await this.partial(r, r.utt, s);
+    if (live && r.utt) this.checkPause(r, r.utt);
     return s;
+  }
+
+  /** Silent frames at the end of what was rated (his current pause). */
+  private trailingSilence(r: Rec): number {
+    let n = 0;
+    for (let f = r.probs.length - 1; f >= 0 && r.probs[f] < SILENCE_PROB; f--) n++;
+    return n;
+  }
+
+  /** In a longer telling of his, a pause of ≥ 350 ms: her chance for a "mhm" (once per pause). */
+  private checkPause(r: Rec, u: Utt): void {
+    if (!this.deps.pause || r.mode !== 'free' || u.over !== undefined || u.probe) return;
+    const quiet = this.trailingSilence(r);
+    if (quiet < FREEZE_PAUSE_FRAMES) return;
+    const at = r.probs.length - quiet;
+    if (u.pauseFrame === at) return;
+    const spoke = this.speechSecs(r, u.from, r.vadAt);
+    if (spoke < BACKCHANNEL_AFTER_SECS) return;
+    const text = join(u.fixed, u.tail?.text ?? '');
+    if (!text || JUNK_RE.test(text)) return;
+    u.pauseFrame = at;
+    this.deps.pause(text, Math.round(spoke * 1000));
+  }
+
+  /** He is in a pause mid-sentence right now (a backchannel may still play). */
+  paused(): boolean {
+    for (const r of this.recs.values()) if (r.utt && r.mode === 'free' && this.trailingSilence(r) >= FREEZE_PAUSE_FRAMES) return true;
+    return false;
   }
 
   private async rate(r: Rec, pcm: Float32Array): Promise<number[]> {

@@ -584,3 +584,25 @@ test('react: Lachen nur bei offenem Raum, nach dem laufenden Stück (after)', ()
   const m = out.find((x) => x.type === 'rem:clip');
   assert.deepEqual(m?.payload, { id: 'la', text: 'Hihi.', ms: 600, after: true });
 });
+
+// Her "mhm" in his pauses: the model picks the kind, the session keeps it rare and out of work.
+test('backchannel: spielt die gewählte Art, höchstens alle 5 s, nie bei Arbeitsbefehlen, nie wenn er weiterspricht', async () => {
+  const kinds: string[] = [];
+  const lib = { ...clipLib(), pick: (k: string) => { kinds.push(k); return { id: `bc-${k}`, kind: k, text: k, ms: 400, file: 'x' } as never; } };
+  let answer: 'mhm' | 'none' = 'mhm';
+  const { s, out } = setup([], { clips: lib as never, backchannel: async () => answer });
+  await s.backchannel('und dann bin ich zu dem Laden gegangen', () => true);
+  assert.deepEqual(kinds, [], 'Raum zu: nichts');
+  s.open();
+  await s.backchannel('und dann bin ich zu dem Laden gegangen', () => true);
+  await s.backchannel('und da stand dann dieser Typ', () => true);
+  assert.deepEqual(kinds, ['mhm'], 'zweiter binnen 5 s fällt weg');
+  assert.equal(out.filter((m) => m.type === 'rem:clip').length, 1);
+  const s2 = setup([], { clips: lib as never, backchannel: async () => answer });
+  s2.s.open();
+  await s2.s.backchannel('sag Pinterest Scraper: mach die Tests', () => true);
+  await s2.s.backchannel('und da stand dann dieser Typ', () => false);
+  answer = 'none';
+  await s2.s.backchannel('und da stand dann dieser Typ', () => true);
+  assert.equal(s2.out.filter((m) => m.type === 'rem:clip').length, 0);
+});

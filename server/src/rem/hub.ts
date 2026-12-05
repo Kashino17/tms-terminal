@@ -13,7 +13,7 @@ import { classifyScreen } from '../notifications/prompt.classifier';
 import { readAnswers } from '../reader';
 import { prewarmVoice, remVoicePaths, synthesize } from '../voice/engine';
 import { logger } from '../utils/logger';
-import { pickModel, streamChat, spokeToSomeoneElse, summarizeTerminal } from './llm';
+import { pickModel, streamChat, spokeToSomeoneElse, summarizeTerminal, backchannelKind } from './llm';
 import { TerminalBriefs } from './briefs';
 import { VoiceIdSidecar, voiceIdAvailable } from './voiceid';
 import { RemMemory } from './memory';
@@ -40,6 +40,8 @@ export interface SessionLike {
   react?(kind: ClipKind): boolean;
   /** Her reaction clips to the phone (at room open). */
   sendClips?(): void;
+  /** A pause in his telling: maybe her "mhm" (while he is still quiet). */
+  backchannel?(partial: string, stillPaused: () => boolean): Promise<void>;
   dispose(): void;
   readonly isOpen: boolean;
 }
@@ -49,7 +51,7 @@ export interface SessionOpts {
   /** False while a foreground room is open and this is the floating bubble: one voice announces. */
   announce(): boolean;
 }
-export interface ListenerLike { handle(msg: { type?: unknown; payload?: unknown }): boolean; dispose(): void }
+export interface ListenerLike { handle(msg: { type?: unknown; payload?: unknown }): boolean; dispose(): void; paused?(): boolean }
 /** What the ears need from the room: her voice right now, and a way to cut her off. */
 export interface ListenerCtl {
   speaking(): string | null; recent(): string | null;
@@ -57,6 +59,8 @@ export interface ListenerCtl {
   /** Her voice quieter (on) / back to full (off) while someone talks over her. */
   duck(on: boolean): void;
   react(kind: 'laugh'): void;
+  /** A pause in his longer telling. */
+  pause(text: string, spokeMs: number): void;
 }
 interface HubDeps {
   session(send: (m: Out) => void, opts?: SessionOpts): SessionLike;
@@ -189,7 +193,7 @@ function realListener(send: (m: Out) => void, heard: (text: string) => void, ctl
     heard,
     log: (l) => logger.info(l),
     now: () => Date.now(),
-    ...(ctl ? { speaking: ctl.speaking, recent: ctl.recent, interrupt: ctl.interrupt, duck: ctl.duck, react: ctl.react } : {}),
+    ...(ctl ? { speaking: ctl.speaking, recent: ctl.recent, interrupt: ctl.interrupt, duck: ctl.duck, react: ctl.react, pause: ctl.pause } : {}),
   });
 }
 
@@ -207,6 +211,7 @@ function realSession(send: (m: Out) => void, opts?: SessionOpts): SessionLike {
   return new RemSession({
     send,
     clips: sharedClips(),
+    backchannel: (m, c, p) => backchannelKind(m, c, p),
     model,
     llm: (req) => streamChat(req),
     elsewhere: (model, context, heard) => spokeToSomeoneElse(model, context, heard),
@@ -266,6 +271,7 @@ export function createRemConnection(send0: (m: Out) => void, deps: HubDeps = DEF
       interrupt: (why) => { voiceNow.stopped(); session?.interrupt?.(why); },
       duck: (on) => send({ type: 'rem:duck', payload: { on } }),
       react: (kind) => { session?.react?.(kind); },
+      pause: (text) => { void session?.backchannel?.(text, () => ears?.paused?.() ?? false); },
     });
     return ears;
   };

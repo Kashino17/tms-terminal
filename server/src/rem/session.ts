@@ -9,7 +9,7 @@
  * — after the current turn, never in the middle of one.
  */
 import type { ClipKind, ClipLibrary } from './clips';
-import { LlmOffline, type ChatMsg, type LlmEvent, type ToolCall, type ToolSpec } from './llm';
+import { LlmOffline, type ChatMsg, type LlmEvent, type ToolCall, type ToolSpec, type Backchannel } from './llm';
 import type { RemMemory } from './memory';
 import { systemPrompt, situation } from './persona';
 import type { RemTerminal, RemTermState, TerminalBoard } from './terminals';
@@ -52,6 +52,8 @@ export type RemOut =
 
 export interface RemDeps {
   send(msg: RemOut): void;
+  /** Her listening sound for a pause in his telling (none: she stays quiet in his pauses). */
+  backchannel?(model: string, context: string, partial: string): Promise<Backchannel>;
   /** Her reaction clips (none: she reacts as before, by going quiet). */
   clips?: Pick<ClipLibrary, 'all' | 'pick' | 'audio' | 'has'>;
   model(): Promise<string | null>;
@@ -158,6 +160,8 @@ function eventLine(t: RemTerminal, more: boolean): string {
 /** Tools that change something in a terminal. */
 /** "Oh – sorry, sag du." at most this often; in between the short "Ja? Sag.". */
 const SORRY_EVERY_MS = 3 * 60_000;
+/** Her "mhm" in his pauses at most this often. */
+const BACKCHANNEL_EVERY_MS = 5_000;
 const ACTION_TOOLS = new Set(['approve', 'choose', 'send_words', 'tell']);
 /** How long Rem's offer stands for a plain "ja". */
 const OFFER_TTL_MS = 3 * 60_000;
@@ -200,6 +204,9 @@ export class RemSession {
   private yesToShow: string | null = null;
   /** For the next turn of his: he said yes to her offer to pass something on (she words it). */
   private offerNote = '';
+  /** Her last backchannel, and one being chosen right now. */
+  private bcAt = -Infinity;
+  private bcBusy = false;
   /** When she last said "Oh – sorry, sag du." (then "Ja? Sag." for a while). */
   private sorryAt = -Infinity;
   /** What she said lately (for her own voice coming back through the mic). */
@@ -378,6 +385,28 @@ export class RemSession {
     const kind: ClipKind = why === 'stop' ? 'what' : sorry ? 'sorry' : 'go_on';
     if (this.playClip(kind) && kind === 'sorry') this.sorryAt = this.nowMs();
     this.setState('listen');
+  }
+
+  /**
+   * He pauses in a longer telling: maybe a "mhm", an "ah", a laugh — in her voice, never into
+   * work commands, at most every 5 s, and only if he is still quiet when the choice is made.
+   */
+  async backchannel(partial: string, stillPaused: () => boolean): Promise<void> {
+    if (!this.open_ || !this.deps.backchannel || !this.deps.clips || this.turn || this.bcBusy) return;
+    if (this.nowMs() - this.bcAt < BACKCHANNEL_EVERY_MS) return;
+    const find = (n: string) => this.deps.board.find(n);
+    if (forwardIntent(partial, find) || showIntent(partial, find) || wantsVerbatim(partial)) return;
+    this.bcBusy = true;
+    try {
+      const model = await this.deps.model();
+      if (!model) return;
+      const recent = this.deps.memory.load().slice(-2).map((m) => `${m.role === 'user' ? 'Kadir' : 'Rem'}: ${String(m.content).slice(0, 160)}`).join('\n');
+      const kind = await this.deps.backchannel(model, recent, partial.slice(-400));
+      if (kind === 'none' || !this.open_ || this.turn || !stillPaused()) return;
+      if (this.playClip(kind)) this.bcAt = this.nowMs();
+    } finally {
+      this.bcBusy = false;
+    }
   }
 
   /** All reaction clips to the phone, which keeps them ready (once per connection). */

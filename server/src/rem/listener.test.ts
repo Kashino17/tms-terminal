@@ -509,3 +509,38 @@ test('Reinreden: er lacht („Haha.“) → sie lacht kurz mit und redet weiter'
   assert.deepEqual(ducks, [true, false]);
   assert.deepEqual(heard, []);
 });
+
+// 06.12.: she never says "mhm" while he tells something. A pause in a longer telling is her chance.
+test('Pause: nach ≥ 4 s Sprache und 350 ms Stille → pause() einmal pro Pause; kurz davor nicht', async () => {
+  const pauses: Array<{ text: string; ms: number }> = [];
+  const { l, stream } = setup({ pause: (text, ms) => { pauses.push({ text, ms }); } });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-p1', format: 'adts', mode: 'free' } });
+  // 2 s of speech, short pause: too early for a backchannel.
+  await stream('rem-p1', frames([5, 5], [90, 65], [5, 15]));
+  assert.equal(pauses.length, 0);
+  // Another 3 s (5 s in all), then 400 ms of silence: one pause event, not repeated while it lasts.
+  await stream('rem-p1', frames([90, 95], [5, 15]));
+  assert.equal(pauses.length, 1);
+  assert.ok(pauses[0].ms >= 4000, String(pauses[0].ms));
+  assert.ok(pauses[0].text.length > 0);
+});
+
+test('Pause: nie beim Halten (ptt) und nie über ihrer Stimme', async () => {
+  const pauses: string[] = [];
+  const { l, stream } = setup({ pause: (t) => { pauses.push(t); }, speaking: () => 'Game Build ist fertig.', gate: armedGate(), interrupt: () => {} });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-p2', format: 'adts', mode: 'ptt' } });
+  await stream('rem-p2', frames([5, 5], [90, 160], [5, 15]));
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-p3', format: 'adts', mode: 'free' } });
+  await stream('rem-p3', frames([5, 5], [90, 160], [5, 15]));
+  assert.deepEqual(pauses, []);
+});
+
+test('paused(): wahr nur in einer Pause mitten im Satz', async () => {
+  const { l, stream } = setup();
+  assert.equal(l.paused(), false);
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-p4', format: 'adts', mode: 'free' } });
+  await stream('rem-p4', frames([5, 5], [90, 40]));
+  assert.equal(l.paused(), false, 'er spricht');
+  await stream('rem-p4', frames([5, 15]));
+  assert.equal(l.paused(), true);
+});

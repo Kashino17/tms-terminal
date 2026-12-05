@@ -194,3 +194,19 @@ test('Reinreden: duck geht ans Handy, Lachen und Unterbrechen-Grund an die Sitzu
   assert.deepEqual(out.filter((m) => m.type === 'rem:duck').map((m) => m.payload), [{ on: true }]);
   assert.deepEqual(calls, ['open false', 'clips', 'react laugh', 'interrupt stop']);
 });
+
+test('Pause in seiner Erzählung geht an die Sitzung, mit „noch still?“ vom Zuhörer', async () => {
+  const { s, calls } = stub();
+  let still: (() => boolean) | null = null;
+  (s as SessionLike & { backchannel(t: string, q: () => boolean): Promise<void> }).backchannel = async (t, q) => { calls.push(`bc ${t}`); still = q; };
+  const h: { ctl?: ListenerCtl } = {};
+  const c = createRemConnection(() => {}, {
+    session: () => s, setPeers: () => {},
+    listener: (_send, _h, k) => { h.ctl = k; return { handle: () => false, dispose: () => {}, paused: () => true }; },
+  });
+  c.handle({ type: 'rem:open', payload: {} });
+  c.handle({ type: 'dictation:start', payload: { id: 'rem-z', format: 'adts' } });
+  h.ctl!.pause('und dann war der Laden zu', 5000);
+  assert.ok(calls.includes('bc und dann war der Laden zu'));
+  assert.equal(still!(), true);
+});
