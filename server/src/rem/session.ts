@@ -38,7 +38,9 @@ export type RemOut =
   | { type: 'rem:panel'; payload: RemPanel }
   | { type: 'rem:sources'; payload: { urls: string[] } }
   | { type: 'rem:terminals'; payload: { terminals: RemTerminal[] } }
-  | { type: 'rem:confirm'; payload: { id: string; text: string; target: { id: string; name: string; device: string } } };
+  | { type: 'rem:confirm'; payload: { id: string; text: string; target: { id: string; name: string; device: string } } }
+  /** He talked over her: the phone stops her voice now. */
+  | { type: 'rem:interrupt'; payload: { turn: number } };
 
 export interface RemDeps {
   send(msg: RemOut): void;
@@ -72,6 +74,10 @@ interface Turn {
   acted?: boolean;
   /** Everything voiced, to see whether the turn ended with an offer ("Soll ich ihm sagen …?"). */
   spoken: string;
+  /** Each piece's words by seq: an interruption keeps only what was played. */
+  texts?: string[];
+  /** Her answer is in the memory already (an interruption then shortens it). */
+  stored?: boolean;
   /** The terminal the turn was about: the last one a tool touched, or the announced one. */
   about?: RemTerminal;
 }
@@ -123,6 +129,8 @@ let confirmSeq = 0;
 export class RemSession {
   private open_ = false;
   private turn: Turn | null = null;
+  /** The last turn with voice — the phone may still play it after the model is done. */
+  private lastTurn: Turn | null = null;
   private played_ = -1;
   private wake: (() => void) | null = null;
   private pendingEvents: Array<{ t: RemTerminal; prev: RemTermState }> = [];
@@ -174,6 +182,26 @@ export class RemSession {
     this.setState('listen');
   }
 
+  /**
+   * He talks over her (hands-free, his own words): she stops, and her memory keeps
+   * only what the phone had played — not the rest she never got to say.
+   */
+  interrupt(): void {
+    const t = this.turn ?? this.lastTurn;
+    if (!t) return;
+    const said = (t.texts ?? []).slice(0, this.played_ + 1).filter(Boolean).join(' ').trim();
+    this.abort();
+    this.lastTurn = null;
+    if (said) {
+      const line = `${said} …`;
+      if (t.stored) this.deps.memory.amendLast('assistant', line);
+      else this.deps.memory.add({ role: 'assistant', content: line });
+    }
+    this.deps.send({ type: 'rem:interrupt', payload: { turn: t.id } });
+    this.log(`[rem] turn ${t.id} interrupted after ${this.played_ + 1} piece(s)`);
+    this.setState('listen');
+  }
+
   /** The phone started playing piece `seq` of the current turn. */
   played(seq: number): void {
     if (seq > this.played_) this.played_ = seq;
@@ -212,6 +240,7 @@ export class RemSession {
     this.played_ = -1;
     const turn: Turn = { id: ++turnSeq, ctl: new AbortController(), seq: 0, chain: Promise.resolve(), urls: [], spokeAny: false, spoken: '' };
     this.turn = turn;
+    this.lastTurn = turn;
     return turn;
   }
 
@@ -279,7 +308,7 @@ export class RemSession {
             : `(Hinweis vom System, nicht vom Nutzer: Du hast nichts gesendet oder gedrückt – das geht nur mit einem Werkzeug: send_words (mit dem ersten Wort seiner Nachricht), approve oder choose. Ruf es jetzt auf, oder frag ihn, was genau raus soll. Offene Terminals: ${names || 'keine'}.)` });
           continue;
         }
-        if (!calls.length) { if (said.trim()) this.deps.memory.add({ role: 'assistant', content: said }); break; }
+        if (!calls.length) { if (said.trim()) this.remember(turn, said); break; }
         turn.toolsUsed = true;
         if (calls.some((c) => ACTION_TOOLS.has(c.name))) turn.acted = true;
         for (const c of calls) { const name = toolTerminal(c.args); const t = name ? this.deps.board.find(name) : null; if (t) turn.about = t; }
@@ -295,7 +324,7 @@ export class RemSession {
           messages.push({ role: 'tool', content: r.result, tool_call_id: call.id });
         }
         // Already answered and only put something on screen: another round would just say it again.
-        if (said.trim() && calls.every((c) => DISPLAY_TOOLS.has(c.name))) { this.deps.memory.add({ role: 'assistant', content: said }); break; }
+        if (said.trim() && calls.every((c) => DISPLAY_TOOLS.has(c.name))) { this.remember(turn, said); break; }
       }
       if (fromUser && live() && !turn.voiced) { this.log(`[rem] turn ${turn.id}: nothing to say — asking back`); this.voice(turn, NOTHING_HEARD); }
       if (!fromUser && fallback && live() && !turn.voiced) this.sayFallback(turn, fallback);
@@ -311,8 +340,13 @@ export class RemSession {
 
   private log(line: string): void { this.deps.log?.(line); }
 
+  private remember(turn: Turn, said: string): void {
+    this.deps.memory.add({ role: 'assistant', content: said });
+    turn.stored = true;
+  }
+
   private sayFallback(turn: Turn, line: string): void {
-    this.deps.memory.add({ role: 'assistant', content: line });
+    this.remember(turn, line);
     this.voice(turn, line);
   }
 
@@ -350,6 +384,7 @@ export class RemSession {
         const out = await this.deps.synth(lang === 'german' ? sayNumbers(speech) : speech, { ref: this.deps.voice.ref, refText: this.deps.voice.refText, lang, ...(leadMs ? { leadMs } : {}) });
         if (this.turn !== turn) return;
         if (!turn.spokeAny) { turn.spokeAny = true; this.setState('speak'); }
+        (turn.texts ??= [])[seq] = speech;
         this.deps.send({ type: 'rem:speech', payload: { turn: turn.id, seq, text: speech, lang, audio: out.audio.toString('base64'), ms: out.ms, envelope: out.envelope, last: false } });
         turn.seq++;
       } catch {

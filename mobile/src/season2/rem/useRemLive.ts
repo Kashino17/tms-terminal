@@ -14,7 +14,7 @@
  *          every 2 s; what Rem does to them comes back as rem:peer_action.
  */
 import { useCallback, useEffect, useRef } from 'react';
-import { AppState, Linking } from 'react-native';
+import { AppState, Linking, NativeEventEmitter, NativeModules, Platform } from 'react-native';
 import { Audio } from 'expo-av';
 import * as FileSystem from 'expo-file-system';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
@@ -35,6 +35,16 @@ const MAX_UTTERANCE_MS = 45_000;
 /** Hands-free with the Mac's ears: no speech for this long → a fresh recording (cancelled, nothing sent to Rem). */
 const FREE_ROTATE_MS = 30_000;
 const KEEP_AWAKE_TAG = 'tms-rem-live';
+/**
+ * Android's voice-call microphone with echo cancelling (RemMicModule): with it the
+ * room keeps listening while Rem speaks, so he can talk over her. Whether her echo
+ * is really gone is measured on the Mac (echo gate) before an interruption counts.
+ */
+const RemMic = Platform.OS === 'android' ? (NativeModules.RemMic as {
+  start(): Promise<{ uri: string; aec: boolean }>; stop(): Promise<void>; echoCancel?: boolean;
+} | undefined) : undefined;
+const remMicEvents = RemMic ? new NativeEventEmitter(NativeModules.RemMic) : null;
+const HAS_AEC = !!RemMic && RemMic.echoCancel === true;
 const PIECE_PREFIX = 'tms-rem-';
 
 const RECORDING = {
@@ -76,7 +86,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     queue: null as SpeechQueue | null,
     pieces: new Map<number, RemSpeechMsg>(),
     // microphone
-    rec: null as Audio.Recording | null,
+    rec: null as { stop(): Promise<void> } | null,
     uri: null as string | null,
     upload: null as DictationUpload | null,
     /** The finished utterance, waiting for its transcript. */
@@ -121,7 +131,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     s.rec = null; s.uri = null;
     if (s.pump) { clearInterval(s.pump); s.pump = null; }
     s.vad.reset();
-    if (rec) await rec.stopAndUnloadAsync().catch(() => {});
+    if (rec) await rec.stop().catch(() => {});
     if (keepUpload && upload) {
       // The utterance: send the rest and end it — the server transcribes and hands the text to Rem.
       // The file stays until the result arrives (a reconnect may need it again).
@@ -141,7 +151,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
   const plan = useCallback((): 'off' | 'free' | 'ptt' | 'legacy' => {
     const base = { open: s.open, minimized: s.minimized, muted: s.muted, playing: s.playing, server: s.server, connected: !!connRef.current };
     if (!listensRef.current?.()) return micWanted(base) ? 'legacy' : 'off';
-    return micPlan({ ...base, holding: s.holding });
+    return micPlan({ ...base, holding: s.holding, aec: HAS_AEC });
   }, [s]);
 
   const onLevel = useCallback((db: number) => {
@@ -191,22 +201,35 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     if (!conn) return;
     const { granted } = await Audio.requestPermissionsAsync();
     if (!granted) { remCall('text', -1, 'Ich brauche dein Mikrofon, damit ich dich hören kann.'); return; }
-    await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true, staysActiveInBackground: true });
-    const { recording } = await Audio.Recording.createAsync(RECORDING as never, (st) => {
-      if (st.isRecording && typeof st.metering === 'number') onLevel(st.metering);
-    }, 100);
-    const uri = recording.getURI();
-    if (!uri) { await recording.stopAndUnloadAsync().catch(() => {}); return; }
+    let rec: { stop(): Promise<void> };
+    let uri: string | null;
+    if (RemMic && remMicEvents && mode !== 'legacy') {
+      // The echo-cancelling recorder: same growing ADTS file, levels as events.
+      const sub = remMicEvents.addListener('RemMicLevel', (e: { db?: number }) => { if (typeof e?.db === 'number') onLevel(e.db); });
+      const started = await RemMic.start().catch(() => null);
+      if (!started) { sub.remove(); return; }
+      uri = started.uri;
+      rec = { stop: async () => { sub.remove(); await RemMic.stop().catch(() => {}); } };
+    } else {
+      await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true, staysActiveInBackground: true });
+      const { recording } = await Audio.Recording.createAsync(RECORDING as never, (st) => {
+        if (st.isRecording && typeof st.metering === 'number') onLevel(st.metering);
+      }, 100);
+      uri = recording.getURI();
+      rec = { stop: () => recording.stopAndUnloadAsync().then(() => {}) };
+    }
+    if (!uri) { await rec.stop().catch(() => {}); return; }
+    const file = uri;
     const io: DictationIO = {
       send: (msg) => connRef.current?.send(msg) ?? false,
       fileSize: async () => {
-        const info = await FileSystem.getInfoAsync(uri);
+        const info = await FileSystem.getInfoAsync(file);
         return info.exists && typeof (info as { size?: number }).size === 'number' ? (info as { size: number }).size : 0;
       },
-      readBase64: (position, length) => FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64, position, length }),
+      readBase64: (position, length) => FileSystem.readAsStringAsync(file, { encoding: FileSystem.EncodingType.Base64, position, length }),
       now: () => Date.now(),
     };
-    s.rec = recording; s.uri = uri; s.recStartedAt = Date.now(); s.speechAt = 0; s.peakDb = -160;
+    s.rec = rec; s.uri = uri; s.recStartedAt = Date.now(); s.speechAt = 0; s.peakDb = -160;
     s.recMode = mode;
     // "rem-" makes the server hand the result to Rem instead of the dock.
     const id = `rem-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
@@ -433,6 +456,10 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
         }
         break;
       }
+      case 'rem:interrupt':
+        // He talked over her (the Mac heard his own words): her voice stops, his utterance goes on.
+        stopVoice();
+        break;
       case 'rem:text':
         if (outside()) remCall('say', { rem: p.text, done: true }); else remCall('text', p.turn, p.text);
         break;
@@ -456,7 +483,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
       default: break;
     }
     return true;
-  }, [remDev, s, book, remCall, showState, syncMic, queueFor]);
+  }, [remDev, s, book, remCall, showState, syncMic, queueFor, stopVoice]);
 
   // ── peers → Rem, while the room is open ──────────────────────────────────
   useEffect(() => {
@@ -494,7 +521,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     s.open = false;
     s.queue?.stop();
     if (s.pump) clearInterval(s.pump);
-    s.rec?.stopAndUnloadAsync().catch(() => {});
+    s.rec?.stop().catch(() => {});
     deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
   }, [s]);
 

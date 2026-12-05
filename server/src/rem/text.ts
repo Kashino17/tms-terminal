@@ -207,3 +207,17 @@ export function claimsGone(sentence: string): boolean { return GONE_RE.test(sent
 const TOLD_RE = /\bhab\S*\s+(ich\s+)?((es|das)\s+)?(ihm|ihr|claude|codex|gemini|dem terminal|an ihn)\b[^.!?]{0,30}\b(gesagt|gegeben|geschickt|gesendet|ausgerichtet|weitergeleitet|weitergegeben|rübergeschoben|übermittelt)\b/i;
 const DID_RE = /\bhab\S*\s+(ich\s+)?[^.!?]{0,25}\b(gesendet|abgeschickt|weitergeleitet|weitergegeben|rübergeschoben|übermittelt|gedrückt|freigegeben|ausgerichtet)\b/i;
 export function claimsAction(sentence: string): boolean { return TOLD_RE.test(sentence) || DID_RE.test(sentence); }
+
+const words = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+
+/**
+ * Heard words that are Rem's own sentence coming back through the microphone:
+ * at least half of them occur in what she is saying (live text is a slice of it,
+ * so a whole-string likeness would not work).
+ */
+export function echoOf(heard: string, said: string): boolean {
+  const h = words(heard);
+  if (!h.length) return false;
+  const s = new Set(words(said));
+  return h.filter((w) => s.has(w)).length / h.length >= 0.5;
+}

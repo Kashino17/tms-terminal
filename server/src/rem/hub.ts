@@ -15,6 +15,7 @@ import { logger } from '../utils/logger';
 import { pickModel, streamChat } from './llm';
 import { RemMemory } from './memory';
 import { RemSession, type RemOut } from './session';
+import { SpeechTracker } from './speaking';
 import { TerminalBoard, type RemTerminal } from './terminals';
 import { RemListener } from './listener';
 import { VadSidecar, vadAvailable } from './vad';
@@ -30,6 +31,8 @@ export interface SessionLike {
   stop(): void;
   played(seq: number): void;
   confirm(id: string, ok: boolean): void;
+  /** He talked over her (optional: older stand-ins have none). */
+  interrupt?(): void;
   dispose(): void;
   readonly isOpen: boolean;
 }
@@ -40,10 +43,12 @@ export interface SessionOpts {
   announce(): boolean;
 }
 export interface ListenerLike { handle(msg: { type?: unknown; payload?: unknown }): boolean; dispose(): void }
+/** What the ears need from the room: her voice right now, and a way to cut her off. */
+export interface ListenerCtl { speaking(): string | null; interrupt(): void }
 interface HubDeps {
   session(send: (m: Out) => void, opts?: SessionOpts): SessionLike;
   /** The ears of one connection (default: a RemListener on Silero + Whisper). */
-  listener?(send: (m: Out) => void, heard: (text: string) => void): ListenerLike;
+  listener?(send: (m: Out) => void, heard: (text: string) => void, ctl?: ListenerCtl): ListenerLike;
   setPeers(device: string, list: RemTerminal[]): void;
   /** Start loading the voice when a room opens (default: prewarmVoice). */
   prewarm?(): void;
@@ -116,7 +121,7 @@ function sharedVad(): VadSidecar | null {
   return vad;
 }
 
-function realListener(send: (m: Out) => void, heard: (text: string) => void): ListenerLike {
+function realListener(send: (m: Out) => void, heard: (text: string) => void, ctl?: ListenerCtl): ListenerLike {
   return new RemListener({
     openPcm: () => new AdtsPcm((bytes) => decodeToFloat32(bytes, 'adts')),
     vad: sharedVad(),
@@ -126,6 +131,7 @@ function realListener(send: (m: Out) => void, heard: (text: string) => void): Li
     heard,
     log: (l) => logger.info(l),
     now: () => Date.now(),
+    ...(ctl ? { speaking: ctl.speaking, interrupt: ctl.interrupt } : {}),
   });
 }
 
@@ -164,8 +170,15 @@ function realSession(send: (m: Out) => void, opts?: SessionOpts): SessionLike {
 const DEFAULT_DEPS: HubDeps = { session: realSession, listener: realListener, setPeers: (d, l) => remBoard.setPeers(d, l), prewarm: prewarmVoice };
 
 /** Per app connection. `handle` returns false for messages that are not Rem's. */
-export function createRemConnection(send: (m: Out) => void, deps: HubDeps = DEFAULT_DEPS) {
+export function createRemConnection(send0: (m: Out) => void, deps: HubDeps = DEFAULT_DEPS) {
   let session: SessionLike | null = null;
+  /** What the phone plays of her voice: her ears tell her echo from him. */
+  const voiceNow = new SpeechTracker();
+  const send = (m: Out): void => {
+    voiceNow.sent(m);
+    if (m.type === 'rem:interrupt') voiceNow.stopped();
+    send0(m);
+  };
   /** This connection is the floating bubble outside the app (rem:open background). */
   let background = false;
   /** The bubble with "Meldungen vorlesen" off: Rem answers, but never speaks up on her own. */
@@ -179,7 +192,7 @@ export function createRemConnection(send: (m: Out) => void, deps: HubDeps = DEFA
       if (!session?.isOpen) return;
       log(`[rem] heard ${text.length} chars`);
       session.hear(text);
-    });
+    }, { speaking: () => voiceNow.now(), interrupt: () => { voiceNow.stopped(); session?.interrupt?.(); } });
     return ears;
   };
 
@@ -192,10 +205,10 @@ export function createRemConnection(send: (m: Out) => void, deps: HubDeps = DEFA
       const p = (msg.payload ?? {}) as Record<string, unknown>;
       switch (msg.type) {
         case 'rem:open': { deps.prewarm?.(); background = p.background === true; quiet = p.announce === false; const s = get(); s.open(p.greet === true); openRooms.set(s, background); roomsChanged(); break; }
-        case 'rem:close': closeRoom(); break;
+        case 'rem:close': voiceNow.stopped(); closeRoom(); break;
         case 'rem:type': if (typeof p.text === 'string') get().hear(p.text.slice(0, 4000)); break;
-        case 'rem:stop': session?.stop(); break;
-        case 'rem:played': if (typeof p.seq === 'number') session?.played(p.seq); break;
+        case 'rem:stop': voiceNow.stopped(); session?.stop(); break;
+        case 'rem:played': if (typeof p.seq === 'number') { voiceNow.played(p.seq); session?.played(p.seq); } break;
         case 'rem:confirm': if (typeof p.id === 'string') session?.confirm(p.id, p.ok === true); break;
         case 'rem:vad': {
           // The phone's microphone: why a recording ended and how loud the room was (the only window on the Fold's levels).

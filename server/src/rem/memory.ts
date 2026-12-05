@@ -36,6 +36,18 @@ export class RemMemory {
       if ((x.role === 'user' || x.role === 'assistant') && !x.tool_calls?.length && x.content.trim()) this.msgs.push({ role: x.role, content: x.content });
     }
     if (this.msgs.length > KEEP) this.msgs = this.msgs.slice(-KEEP);
+    this.scheduleSave();
+  }
+
+  /** Replaces the last message when it is `role`'s (an interrupted answer keeps only what was said). */
+  amendLast(role: 'user' | 'assistant', content: string): void {
+    const last = this.msgs[this.msgs.length - 1];
+    if (!last || last.role !== role || !content.trim()) return;
+    last.content = content;
+    this.scheduleSave();
+  }
+
+  private scheduleSave(): void {
     if (!this.saveTimer) {
       this.saveTimer = setTimeout(() => {
         this.saveTimer = null;

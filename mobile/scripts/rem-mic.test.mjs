@@ -39,3 +39,11 @@ test('ohne Verbindung nichts, auch nicht gehalten', () => {
 test('stumm geschaltet → frei aus', () => {
   assert.equal(micPlan({ ...room, muted: true }), 'off');
 });
+
+test('Mit Echo-Unterdrückung bleibt das Ohr offen, während sie spricht (Ins-Wort-fallen)', () => {
+  assert.equal(micPlan({ ...room, playing: true, aec: true }), 'free');
+  assert.equal(micPlan({ ...room, server: 'speak', aec: true }), 'free');
+  assert.equal(micPlan({ ...room, server: 'think', aec: true }), 'off', 'beim Nachdenken bleibt es zu');
+  assert.equal(micPlan({ ...room, playing: true, aec: true, muted: true }), 'off');
+  assert.equal(micPlan({ ...room, playing: true, aec: true, minimized: true }), 'off');
+});

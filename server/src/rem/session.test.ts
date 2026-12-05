@@ -292,3 +292,41 @@ test('ein Ja mit eigenem Inhalt nach dem Angebot geht ans Modell (das schickt da
   await done(out);
   assert.equal(seen.length, 2);
 });
+
+test('Unterbrechung merkt nur Gesagtes', async () => {
+  const out: RemOut[] = [];
+  // A phone that plays only what the test says.
+  const { s } = setup([[{ type: 'text', delta: 'Erster Satz. Zweiter Satz. Dritter Satz.' }]], { send: (m) => out.push(m) });
+  s.open(); s.hear('erzähl');
+  s.played(0); s.played(1); s.played(2);   // let the voice run ahead
+  await done(out);
+  const mem = () => (s as unknown as { deps: { memory: RemMemory } }).deps.memory.load().filter((m) => m.role === 'assistant').map((m) => m.content);
+  assert.deepEqual(mem(), ['Erster Satz. Zweiter Satz. Dritter Satz.']);
+  // He talks over her while the phone plays the first sentence.
+  const freshOut: RemOut[] = [];
+  out.length = 0;
+  (s as unknown as { played_: number }).played_ = 0;
+  s.interrupt();
+  freshOut.push(...out);
+  assert.deepEqual(mem(), ['Erster Satz. …']);
+  assert.ok(freshOut.some((m) => m.type === 'rem:interrupt'));
+  assert.ok(freshOut.some((m) => m.type === 'rem:state' && (m.payload as { state: string }).state === 'listen'));
+});
+
+test('Unterbrechung mitten im Strom: kein weiteres Stück, Gesagtes gemerkt', async () => {
+  const nouns = ['Apfel', 'Birne', 'Kirsche', 'Dattel', 'Erdbeere', 'Feige', 'Guave', 'Himbeere', 'Ingwer', 'Johannisbeere', 'Kiwi', 'Limette', 'Mango', 'Nektarine', 'Orange', 'Papaya', 'Quitte', 'Rhabarber', 'Stachelbeere', 'Traube'];
+  const many: LlmEvent[] = nouns.map((n) => ({ type: 'text', delta: `Das ist die ${n}. ` }));
+  const out: RemOut[] = [];
+  const { s } = setup([many], { send: (m) => out.push(m) });   // the phone plays only piece 0
+  s.open(); s.hear('erzähl');
+  while (speech(out).length < 2) await new Promise((r) => setTimeout(r, 5));
+  s.played(0);
+  s.interrupt();
+  const n = speech(out).length;
+  await settle();
+  assert.equal(speech(out).length, n, 'nichts mehr nach der Unterbrechung');
+  const mem = (s as unknown as { deps: { memory: RemMemory } }).deps.memory.load().filter((m) => m.role === 'assistant').map((m) => m.content);
+  assert.equal(mem.length, 1);
+  assert.equal(mem[0], 'Das ist die Apfel. …');
+  assert.ok(!/Traube/.test(mem[0]), mem[0]);
+});

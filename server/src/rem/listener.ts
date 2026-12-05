@@ -12,6 +12,8 @@
  */
 import type { PcmStream } from '../audio/adts-pcm';
 import { createTurns, type TurnEvent } from './turns';
+import { EchoGate } from './echo';
+import { echoOf } from './text';
 
 export interface ListenerDeps {
   openPcm(): PcmStream;
@@ -25,6 +27,12 @@ export interface ListenerDeps {
   heard(text: string): void;
   log(m: string): void;
   now(): number;
+  /** What her voice is saying right now on the phone (null = quiet): her echo is not his speech. */
+  speaking?(): string | null;
+  /** He talks over her (hands-free, echo gate armed, his own words): stop her. */
+  interrupt?(): void;
+  /** Measures her echo per answer; interrupting only once it is armed (spec). */
+  gate?: { readonly armed: boolean; feed(probs: number[], speaking: boolean): string | null; start(): void };
 }
 
 type Mode = 'free' | 'ptt';
@@ -68,6 +76,10 @@ interface Utt {
   lastSent: string;
   /** The last live text's tail: what [tailFrom, tailTo) said — the final when nothing came after. */
   tail: { from: number; to: number; text: string } | null;
+  /** Started while her voice played (its words then): echo or an interruption — decided on its words. */
+  over?: string;
+  /** He interrupted her with this utterance. */
+  cut?: boolean;
 }
 
 interface Rec {
@@ -95,8 +107,15 @@ export class RemListener {
   private recs = new Map<string, Rec>();
   private uttSeq = 0;
   private vadDown = false;
+  private gate: NonNullable<ListenerDeps['gate']>;
+  /** "Start during her voice ignored" is logged once per answer. */
+  private ignoredLogged = false;
 
-  constructor(private deps: ListenerDeps) {}
+  constructor(private deps: ListenerDeps) {
+    this.gate = deps.gate ?? new EchoGate();
+  }
+
+  private herVoice(): string | null { return this.deps.speaking?.() ?? null; }
 
   /** True when the message was Rem's microphone (handled here). */
   handle(msg: Msg): boolean {
@@ -242,6 +261,12 @@ export class RemListener {
       const probs = await this.rate(r, s.subarray(r.vadAt, upto));
       r.vadAt = upto;
       r.probs.push(...probs);
+      if (r.mode === 'free') {
+        const said = this.herVoice();
+        const line = this.gate.feed(probs, said !== null);
+        if (line) this.deps.log(line);
+        if (said === null) this.ignoredLogged = false;
+      }
       for (const ev of r.turns.feed(probs, atMs)) await this.onTurn(r, ev, s);
     }
     if (live && r.utt && this.deps.now() - r.utt.lastPartialAt >= PARTIAL_MS) await this.partial(r, r.utt, s);
@@ -277,7 +302,18 @@ export class RemListener {
     if (ev.type === 'start') {
       const now = this.deps.now();
       const from = Math.round(ev.fromMs * (RATE / 1000));
-      r.utt = { n: ++this.uttSeq, from, fixed: '', fixedTo: from, partials: 0, lastPartialAt: now, lastSent: '', tail: null };
+      // Hands-free while her voice plays: her echo or him talking over her.
+      const said = r.mode === 'free' ? this.herVoice() : null;
+      if (said !== null) {
+        this.gate.start();
+        if (!this.gate.armed) {
+          // Not measured clean on this phone yet: nothing during her voice counts (spec gate).
+          if (!this.ignoredLogged) { this.ignoredLogged = true; this.deps.log('[rem] start during her voice ignored (echo gate not armed)'); }
+          r.turns.reset();
+          return;
+        }
+      }
+      r.utt = { n: ++this.uttSeq, from, fixed: '', fixedTo: from, partials: 0, lastPartialAt: now, lastSent: '', tail: null, ...(said !== null ? { over: said } : {}) };
       this.out('rem:speech_started', { utt: r.utt.n });
       return;
     }
@@ -298,6 +334,10 @@ export class RemListener {
       this.out('rem:partial', { utt: u.n, text: '', final: true });
       return;
     }
+    if (u.over !== undefined && !u.cut) {
+      if (echoOf(text, `${u.over} ${this.herVoice() ?? ''}`)) { this.dropEcho(r, u, 'end'); return; }
+      this.cutHer(u, text);
+    }
     r.text = text;
     this.out('rem:partial', { utt: u.n, text, final: true });
     this.deps.log(`[rem] heard ${text.length} chars (speech ${speech.toFixed(1)}s, end by ${ev.by}, partials ${u.partials}, final +${this.deps.now() - t0}ms)`);
@@ -317,6 +357,13 @@ export class RemListener {
     u.tail = { from: u.fixedTo, to: end, text: tail };
     if (r.utt !== u) return;   // ended meanwhile: the final says it
     const text = join(u.fixed, tail);
+    if (u.over !== undefined && !u.cut && text) {
+      const now = this.herVoice();
+      if (echoOf(text, `${u.over} ${now ?? ''}`)) { this.dropEcho(r, u, 'live'); return; }
+      // Two of his own words while she still talks: she stops. Quiet already: just his turn.
+      if (now === null) delete u.over;
+      else if (text.split(/\s+/).filter(Boolean).length >= 2) this.cutHer(u, text);
+    }
     u.partials++;
     r.turns.setText(text);
     const shown = JUNK_RE.test(text) ? '' : text;
@@ -324,6 +371,19 @@ export class RemListener {
       u.lastSent = shown;
       this.out('rem:partial', { utt: u.n, text: shown, final: false });
     }
+  }
+
+  /** Her own voice came back through the microphone: not his utterance. */
+  private dropEcho(r: Rec, u: Utt, at: string): void {
+    if (r.utt === u) { r.utt = null; r.turns.reset(); }
+    this.deps.log(`[rem] echo dropped utterance ${u.n} (${at})`);
+    this.out('rem:partial', { utt: u.n, text: '', final: true });
+  }
+
+  private cutHer(u: Utt, text: string): void {
+    u.cut = true;
+    this.deps.log(`[rem] interrupted by utterance ${u.n} (${text.split(/\s+/).length} words)`);
+    this.deps.interrupt?.();
   }
 
   /** Middle of the last silence of ≥ 350 ms that speech follows, between two sample positions. */

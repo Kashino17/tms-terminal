@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRemConnection, type SessionLike } from './hub';
+import { createRemConnection, type SessionLike, type ListenerCtl } from './hub';
 
 function stub() {
   const calls: string[] = [];
@@ -127,4 +127,27 @@ test('rem:vad: Messwerte des Handy-Mikros landen im Server-Protokoll', () => {
   const c = createRemConnection(() => {}, { session: () => s, setPeers: () => {}, log: (l) => lines.push(l) });
   assert.equal(c.handle({ type: 'rem:vad', payload: { why: 'pause', ms: 2300, peak: -12, floor: -41, speech: -18 } }), true);
   assert.deepEqual(lines, ['[rem] mic pause after 2300ms — floor -41 dB, voice -18 dB, peak -12 dB']);
+});
+
+test('Zuhörer kennt ihre laufende Stimme, Unterbrechen erreicht die Sitzung', () => {
+  const { s, calls } = stub();
+  (s as SessionLike & { interrupt(): void }).interrupt = () => calls.push('interrupt');
+  const h: { ctl?: ListenerCtl; send?: (m: never) => void } = {};
+  const c = createRemConnection(() => {}, {
+    session: (send) => { h.send = send as never; return s; },
+    setPeers: () => {},
+    listener: (_send, _h, k) => { h.ctl = k; return { handle: () => false, dispose: () => {} }; },
+  });
+  c.handle({ type: 'rem:open', payload: {} });
+  c.handle({ type: 'dictation:start', payload: { id: 'rem-x', format: 'adts' } });
+  const ctl = h.ctl!;
+  assert.ok(ctl);
+  assert.equal(ctl.speaking(), null);
+  h.send!({ type: 'rem:speech', payload: { turn: 1, seq: 0, text: 'Hallo du.', audio: 'eA==', ms: 5000, envelope: [], last: false, lang: 'german' } } as never);
+  c.handle({ type: 'rem:played', payload: { seq: 0 } });
+  assert.equal(ctl.speaking(), 'Hallo du.');
+  c.handle({ type: 'rem:stop' });
+  assert.equal(ctl.speaking(), null, 'gestoppt = still');
+  ctl.interrupt();
+  assert.ok(calls.includes('interrupt'));
 });
