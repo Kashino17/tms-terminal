@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Rem ins Wort fallen: Im Rem-Raum hoert das Handy mit Echo-Unterdrueckung weiter zu, waehrend Rem spricht. Sobald der Mac drei Antworten ohne Echo gemessen hat, kannst du sie einfach unterbrechen - sie hoert auf und antwortet auf dich; gemerkt wird nur, was sie wirklich gesagt hat. Ihr eigenes Echo wird erkannt und nie als deine Worte genommen. Braucht das Mac-Update (tms-terminal update)." \
+            --notes "Update-Suche: Antwortet die GitHub-API nicht (Limit von 60 Abfragen pro Stunde, im Mobilfunk teilen sich viele Handys eine Adresse), sucht die App ueber die Release-Seite weiter. Schlaegt alles fehl, steht da \"Update-Pruefung fehlgeschlagen\" statt faelschlich \"neuester Stand\". Enthaelt alles aus v1.167.0 (Rem ins Wort fallen)." \
             --latest
