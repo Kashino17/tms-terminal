@@ -34,3 +34,11 @@ export function createVad({ startDb = -45, endSilenceMs = 900, minSpeechMs = 250
     reset() { speaking = false; loudSince = -1; quietSince = -1; lastT = -1; },
   };
 }
+
+/**
+ * Is the room's microphone on? While Rem listens — and while her head sleeps
+ * (LM Studio off), so the next sentence tries again — never while she talks.
+ */
+export function micWanted({ open, muted, playing, server, connected }) {
+  return !!(open && !muted && !playing && connected && (server === 'listen' || server === 'sleep'));
+}

@@ -57,6 +57,8 @@ export function createPeerBook() {
         default: break;
       }
     },
+    /** Is a question open there right now? Rem's keys go to a peer only then. */
+    hasPrompt(sessionId) { return prompts.has(sessionId); },
     /** The question is answered (we sent keys) or the terminal is gone. */
     forget(sessionId) { prompts.delete(sessionId); },
     /** The terminals of one device in Rem's shape (RemTerminal on the server). */

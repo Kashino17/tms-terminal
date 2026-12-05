@@ -32,3 +32,15 @@ test('kurze Atempause mitten im Satz beendet nichts', () => {
   const ev = run(createVad(), [[-25, 800], [-60, 500], [-25, 800], [-60, 1200]]);
   assert.deepEqual(ev.map((e) => e[0]), ['speech-start', 'speech-end']);
 });
+
+test('micWanted: Mikro offen, solange Rem zuhört — auch wenn ihr Kopf schläft (LM Studio aus)', async () => {
+  const { micWanted } = await import('../src/season2/rem/vad.core.mjs');
+  const base = { open: true, muted: false, playing: false, server: 'listen', connected: true };
+  assert.equal(micWanted(base), true);
+  assert.equal(micWanted({ ...base, server: 'sleep' }), true, 'sonst kann man sie nach dem Einschalten von LM Studio nicht mehr ansprechen');
+  for (const server of ['think', 'speak', 'wait']) assert.equal(micWanted({ ...base, server }), false, server);
+  assert.equal(micWanted({ ...base, playing: true }), false, 'nie während sie spricht (Echo)');
+  assert.equal(micWanted({ ...base, muted: true }), false);
+  assert.equal(micWanted({ ...base, open: false }), false);
+  assert.equal(micWanted({ ...base, connected: false }), false);
+});

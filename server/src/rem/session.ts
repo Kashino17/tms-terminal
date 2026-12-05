@@ -76,8 +76,10 @@ export class RemSession {
   get isOpen(): boolean { return this.open_; }
 
   open(greet = false): void {
-    this.open_ = true;
     this.sendTerminals();
+    // Already open (back from the bubble, a reconnect): a running turn keeps its state.
+    if (this.open_) return;
+    this.open_ = true;
     this.setState('listen');
     if (greet) this.startTurn('(Der Nutzer hat gerade den Raum geöffnet. Begrüß ihn kurz und sag, was bei den Terminals anliegt.)', false);
   }

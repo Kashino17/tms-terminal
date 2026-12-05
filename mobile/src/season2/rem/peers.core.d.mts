@@ -5,6 +5,7 @@ export interface RemPeerTerminal {
 }
 export interface PeerBook {
   note(srvId: string, m: unknown): void;
+  hasPrompt(sessionId: string): boolean;
   forget(sessionId: string): void;
   list(srvId: string, device: string, sessionIds: string[]): RemPeerTerminal[];
 }

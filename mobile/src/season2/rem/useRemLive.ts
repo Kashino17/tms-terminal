@@ -21,7 +21,7 @@ import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import type { WebSocketService } from '../../services/websocket.service';
 import { DictationUpload, type DictationIO } from '../hooks/dictationClient';
 import { createSpeechQueue, type SpeechPiece, type SpeechQueue } from '../speech/queue.core.mjs';
-import { createVad } from './vad.core.mjs';
+import { createVad, micWanted } from './vad.core.mjs';
 import { createPeerBook } from './peers.core.mjs';
 import { REM_AVATAR } from './remAvatar';
 
@@ -110,7 +110,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
     }
   }, [s, send]);
 
-  const wantMic = useCallback(() => s.open && !s.muted && !s.playing && s.server === 'listen' && !!connRef.current, [s]);
+  const wantMic = useCallback(() => micWanted({ open: s.open, muted: s.muted, playing: s.playing, server: s.server, connected: !!connRef.current }), [s]);
 
   const onLevel = useCallback((db: number) => {
     const now = Date.now();
@@ -327,6 +327,8 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
         const dev = argsRef.current.peers().find((d) => d.name === p.device);
         const conn = dev ? argsRef.current.connOf(dev.id) : null;
         if (!conn || typeof p.sessionId !== 'string' || typeof p.data !== 'string') break;
+        // A key press answers a question — only while that question is still open (Rem's list may be 2 s old).
+        if (p.action === 'press' && !book.hasPrompt(p.sessionId)) { remCall('text', -1, 'Die Frage ist dort nicht mehr offen – ich habe nichts gedrückt.'); break; }
         conn.send({ type: 'terminal:input', sessionId: p.sessionId, payload: { data: p.data } } as never);
         // A paste is a message: Enter after the terminal took the text.
         if (p.action === 'paste') setTimeout(() => conn.send({ type: 'terminal:input', sessionId: p.sessionId, payload: { data: '\r' } } as never), 80);

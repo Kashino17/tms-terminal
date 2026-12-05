@@ -42,3 +42,12 @@ test('Nachrichten eines Geräts landen nicht bei einem anderen', () => {
   b.note('win', { type: 'terminal:titles', payload: { titles: { w1: 'Game Build' } } });
   assert.equal(b.list('mac2', 'Laptop', ['w1'])[0].name, 'Terminal');
 });
+
+test('hasPrompt: gedrückt wird auf einem anderen Gerät nur, solange die Frage im Buch steht', () => {
+  const b = createPeerBook();
+  assert.equal(b.hasPrompt('w1'), false);
+  b.note('win', { type: 'terminal:prompt_detected', sessionId: 'w1', payload: { snippet: 'Run it?\n1. Yes\n2. No', kind: 'permission' } });
+  assert.equal(b.hasPrompt('w1'), true);
+  b.note('win', { type: 'terminal:activity', payload: { activities: { w1: { task: 'x', state: 'working' } } } });
+  assert.equal(b.hasPrompt('w1'), false, 'arbeitet wieder → Frage weg');
+});

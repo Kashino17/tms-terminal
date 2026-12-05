@@ -134,3 +134,14 @@ test('ein Stück nur aus Satzzeichen (Rest um einen Link) wird nicht gesprochen'
   s.open(); s.hear('such mal'); await done(out);
   assert.deepEqual(speech(out).filter((p) => p.text).map((p) => p.text), ['Hier ist was', 'Schau mal.']);
 });
+
+test('open() bei schon offenem Raum (Blase → zurück) stört den laufenden Zug nicht', async () => {
+  const { s, out } = setup([[{ type: 'text', delta: 'Gleich.' }]]);
+  s.open(); s.hear('und?');
+  const before = out.length;
+  s.open();
+  const states = out.slice(before).filter((m) => m.type === 'rem:state').map((m) => (m.payload as { state: string }).state);
+  assert.deepEqual(states, [], 'kein „hört zu“ mitten im Denken');
+  assert.ok(out.slice(before).some((m) => m.type === 'rem:terminals'), 'die Liste kommt trotzdem frisch');
+  await done(out);
+});
