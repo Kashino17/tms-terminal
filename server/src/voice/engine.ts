@@ -175,6 +175,11 @@ export async function synthesize(text: string, opts: SynthOptions = {}): Promise
   return { audio: await encodeMp3(raw.pcm, raw.rate), ms: Math.round(raw.secs * 1000), envelope: lipEnvelope(raw.pcm, raw.rate) };
 }
 
+/** Loads the voice model ahead of the first sentence (it takes ~2 s); released again when idle. */
+export function prewarmVoice(): void {
+  ensureRunning().then(armIdle).catch(() => { /* reported when a sentence needs it */ });
+}
+
 export function shutdownVoice(): void {
   if (idleTimer) { clearTimeout(idleTimer); idleTimer = null; }
   const proc = child;

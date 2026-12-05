@@ -44,3 +44,12 @@ test('Verbindung weg → Sitzung wird aufgeräumt', () => {
   c.dispose();
   assert.equal(calls[calls.length - 1], 'dispose');
 });
+
+test('Raum auf → die Stimme wird schon geladen (erster Satz ohne Kaltstart)', () => {
+  const { s } = stub();
+  let warmed = 0;
+  const c = createRemConnection(() => {}, { session: () => s, setPeers: () => {}, prewarm: () => { warmed++; } });
+  c.handle({ type: 'rem:open', payload: {} });
+  assert.equal(warmed, 1);
+  c.dispose();
+});

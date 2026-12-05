@@ -12,7 +12,8 @@ const KEEP = 40;
 export class RemMemory {
   private msgs: ChatMsg[];
 
-  constructor(private file = path.join(os.homedir(), '.tms-terminal', 'rem', 'history.json')) {
+  // TMS_REM_HISTORY: test runs (scripts/rem-e2e.ts) keep their chat out of Rem's real memory.
+  constructor(private file = process.env.TMS_REM_HISTORY || path.join(os.homedir(), '.tms-terminal', 'rem', 'history.json')) {
     this.msgs = RemMemory.read(file);
   }
 

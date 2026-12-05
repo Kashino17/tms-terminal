@@ -9,7 +9,7 @@ import { titleStore } from '../terminal/titles';
 import { asPaste } from '../terminal/paste.policy';
 import { classifyScreen } from '../notifications/prompt.classifier';
 import { readAnswers } from '../reader';
-import { remVoicePaths, synthesize } from '../voice/engine';
+import { prewarmVoice, remVoicePaths, synthesize } from '../voice/engine';
 import { logger } from '../utils/logger';
 import { pickModel, streamChat } from './llm';
 import { RemMemory } from './memory';
@@ -31,6 +31,8 @@ type Out = RemOut | { type: 'rem:peer_action'; payload: { device: string; sessio
 interface HubDeps {
   session(send: (m: Out) => void): SessionLike;
   setPeers(device: string, list: RemTerminal[]): void;
+  /** Start loading the voice when a room opens (default: prewarmVoice). */
+  prewarm?(): void;
 }
 
 const SCREEN_POLL_MS = 1500;
@@ -115,7 +117,7 @@ function realSession(send: (m: Out) => void): SessionLike {
   });
 }
 
-const DEFAULT_DEPS: HubDeps = { session: realSession, setPeers: (d, l) => remBoard.setPeers(d, l) };
+const DEFAULT_DEPS: HubDeps = { session: realSession, setPeers: (d, l) => remBoard.setPeers(d, l), prewarm: prewarmVoice };
 
 /** Per app connection. `handle` returns false for messages that are not Rem's. */
 export function createRemConnection(send: (m: Out) => void, deps: HubDeps = DEFAULT_DEPS) {
@@ -128,7 +130,7 @@ export function createRemConnection(send: (m: Out) => void, deps: HubDeps = DEFA
       if (typeof msg.type !== 'string' || !msg.type.startsWith('rem:')) return false;
       const p = (msg.payload ?? {}) as Record<string, unknown>;
       switch (msg.type) {
-        case 'rem:open': { const s = get(); s.open(p.greet === true); openRooms.add(s); roomsChanged(); break; }
+        case 'rem:open': { deps.prewarm?.(); const s = get(); s.open(p.greet === true); openRooms.add(s); roomsChanged(); break; }
         case 'rem:close': closeRoom(); break;
         case 'rem:type': if (typeof p.text === 'string') get().hear(p.text.slice(0, 4000)); break;
         case 'rem:stop': session?.stop(); break;

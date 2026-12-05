@@ -14,8 +14,10 @@ function setup(rounds: Round[], over: Partial<RemDeps> = {}) {
   const out: RemOut[] = [];
   const seen: ChatMsg[][] = [];
   const board = new TerminalBoard({ sessions: () => [{ id: 'p1' }], title: () => 'Pinterest Scraper', device: 'Mac' });
+  let session: RemSession | null = null;
   const deps: RemDeps = {
-    send: (m) => out.push(m),
+    // Like the phone: a piece that arrives is played, which lets the voice run ahead.
+    send: (m) => { out.push(m); if (m.type === 'rem:speech') setImmediate(() => session?.played((m.payload as { seq: number }).seq)); },
     model: async () => 'qwen/qwen4-35b-a3b',
     llm: async function* (req) {
       seen.push(req.messages.map((m) => ({ ...m })));
@@ -31,6 +33,7 @@ function setup(rounds: Round[], over: Partial<RemDeps> = {}) {
     ...over,
   };
   const s = new RemSession(deps);
+  session = s;
   return { s, out, seen, board };
 }
 const settle = () => new Promise((r) => setTimeout(r, 30));
@@ -103,4 +106,31 @@ test('gemischter Satz: das russische Wort kommt als eigenes, russisch gesprochen
   const { s, out } = setup([[{ type: 'text', delta: 'Спасибо — das heißt danke.' }]]);
   s.open(); s.hear('wie sagt man danke'); await done(out);
   assert.deepEqual(speech(out).filter((p) => p.text).map((p) => [p.text, p.lang]), [['Спасибо —', 'russian'], ['das heißt danke.', 'german']]);
+});
+
+test('schon geantwortet + nur Anzeige-Werkzeug (show) → keine zweite Runde, die alles wiederholt', async () => {
+  const { s, out, seen } = setup([
+    [{ type: 'text', delta: 'Alles ruhig.' }, { type: 'tools', calls: [{ id: 'c1', name: 'show', args: '{"kind":"overview"}' }] }],
+    [{ type: 'text', delta: 'Nochmal: alles ruhig.' }],
+  ]);
+  s.open(); s.hear('was läuft?'); await done(out);
+  assert.deepEqual(speech(out).filter((p) => p.text).map((p) => p.text), ['Alles ruhig.']);
+  assert.equal(seen.length, 1);
+  assert.ok(out.some((m) => m.type === 'rem:panel'), 'die Übersicht geht trotzdem auf');
+});
+
+test('die Stimme bekommt Zahlwörter, der Untertitel behält die Ziffern', async () => {
+  const said: string[] = [];
+  const { s, out } = setup([[{ type: 'text', delta: '27 Tests grün.' }]], {
+    synth: async (text) => { said.push(text); return { audio: Buffer.from(text), ms: 500, envelope: [0.5] }; },
+  });
+  s.open(); s.hear('und?'); await done(out);
+  assert.deepEqual(said, ['siebenundzwanzig Tests grün.']);
+  assert.equal(speech(out)[0].text, '27 Tests grün.');
+});
+
+test('ein Stück nur aus Satzzeichen (Rest um einen Link) wird nicht gesprochen', async () => {
+  const { s, out } = setup([[{ type: 'text', delta: 'Hier ist was: https://qwen.ai/live. Schau mal.' }]]);
+  s.open(); s.hear('such mal'); await done(out);
+  assert.deepEqual(speech(out).filter((p) => p.text).map((p) => p.text), ['Hier ist was', 'Schau mal.']);
 });

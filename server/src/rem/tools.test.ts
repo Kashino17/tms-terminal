@@ -31,8 +31,8 @@ function ctx(over: Partial<ToolCtx> = {}, screen: ScreenView = PERM_SCREEN) {
 }
 const call = (name: string, args: object) => ({ id: 'x', name, args: JSON.stringify(args) });
 
-test('TOOL_SPECS: alle Werkzeuge sind beschrieben', () => {
-  assert.deepEqual(TOOL_SPECS.map((t) => t.function.name).sort(), ['approve', 'choose', 'learn', 'recap', 'screen', 'send_words', 'show', 'terminals']);
+test('TOOL_SPECS: alle Werkzeuge sind beschrieben — terminals nicht (die Liste steht im Prompt, das Werkzeug kostete eine Runde)', () => {
+  assert.deepEqual(TOOL_SPECS.map((t) => t.function.name).sort(), ['approve', 'choose', 'learn', 'recap', 'screen', 'send_words', 'show']);
 });
 
 test('approve: ohne Ja des Nutzers wird nichts gedrückt', async () => {

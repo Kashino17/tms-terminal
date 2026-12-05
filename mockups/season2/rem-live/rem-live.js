@@ -931,8 +931,10 @@
       const spans = [renderWords(holder, words)];
       q.sub.className = 'rl-sub is-on'; q.sub.innerHTML = '<span class="rl-sub__who">Rem</span><span class="rl-sub__t"></span>';
       spans.push(renderWords($('.rl-sub__t', q.sub), words));
-      if (piece) cancelAnimationFrame(piece.raf);
-      const me = { raf: 0, t0: pc.startAt || performance.now(), env: pc.envelope || [], secs };
+      // The piece before is over: all its words count as said.
+      if (piece) { cancelAnimationFrame(piece.raf); piece.spans.forEach((ss) => ss.forEach((x) => { x.classList.add('on'); x.classList.remove('now'); })); }
+      q.say.querySelectorAll('.rl-w').forEach((x) => { if (!holder.contains(x)) { x.classList.add('on'); x.classList.remove('now'); } });
+      const me = { raf: 0, t0: pc.startAt || performance.now(), env: pc.envelope || [], secs, spans };
       piece = me;
       const tick = () => {
         if (piece !== me) return;
@@ -1035,7 +1037,7 @@
       open: liveOpen,
       close: liveClose,
       minimize,
-      setState: (st) => { if (st !== 'speak') q.think.hidden = st !== 'think'; if (st === 'think') q.thinkTxt.textContent = 'denkt nach …'; setState(st); if (st === 'listen') face('neutral'); if (st === 'sleep') face('calm'); },
+      setState: (st) => { q.think.hidden = st !== 'think'; if (st === 'think') q.thinkTxt.textContent = 'denkt nach …'; setState(st); if (st === 'listen') face('neutral'); if (st === 'sleep') face('calm'); },
       speak: speakPiece,
       stop: stopPiece,
       text: (turn, t) => speakPiece({ turn, text: t, ms: t.length * 60, envelope: [] }),

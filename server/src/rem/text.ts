@@ -64,10 +64,27 @@ export function verbatimSlice(utterance: string, fromWord: string): string | nul
 /** Cuts a streamed answer into sentences the moment each one is complete. */
 export class SentenceStream {
   private buf = '';
+  /** eagerFirst: the very first piece may end at a clause (", " " – " ": ") — the voice starts sooner. */
+  private eager: boolean;
+
+  constructor(opts: { eagerFirst?: boolean } = {}) { this.eager = !!opts.eagerFirst; }
 
   push(delta: string): string[] {
     this.buf += delta;
     const out: string[] = [];
+    if (this.eager) {
+      const m = /^(.*?[,:–—])\s+/s.exec(this.buf);
+      const end = /[.!?…]\s/.exec(this.buf);
+      if (m && (!end || end.index > m[1].length)) {
+        // At least three words before the break, or it sounds clipped ("Ja," "Also,").
+        if (m[1].trim().split(/\s+/).length >= 3) {
+          this.eager = false;
+          out.push(m[1].replace(/\s+/g, ' ').trim());
+          this.buf = this.buf.slice(m[0].length);
+        }
+      }
+      if (end && this.eager) this.eager = false; // a whole sentence came first: back to normal
+    }
     const re = /[.!?…]+["”“)\]]?\s+/g;
     let m: RegExpExecArray | null;
     let start = 0;
@@ -109,4 +126,33 @@ export function langRuns(sentence: string): Array<{ text: string; lang: 'german'
     } else runs.push({ words: [w], lang });
   }
   return runs.map((r) => ({ text: r.words.join(' '), lang: r.lang ?? 'german' }));
+}
+
+const ONES = ['', 'ein', 'zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun', 'zehn', 'elf', 'zwölf', 'dreizehn', 'vierzehn', 'fünfzehn', 'sechzehn', 'siebzehn', 'achtzehn', 'neunzehn'];
+const TENS = ['', '', 'zwanzig', 'dreißig', 'vierzig', 'fünfzig', 'sechzig', 'siebzig', 'achtzig', 'neunzig'];
+
+/** 1…9999 as one German word (without the final "s" of "eins" — the caller adds it). */
+function germanWord(n: number): string {
+  let w = '';
+  if (n >= 1000) { const k = Math.floor(n / 1000); w += (k === 1 ? '' : ONES[k]) + 'tausend'; n %= 1000; }
+  if (n >= 100) { const h = Math.floor(n / 100); w += (h === 1 ? '' : ONES[h]) + 'hundert'; n %= 100; }
+  if (n >= 20) w += (n % 10 ? ONES[n % 10] + 'und' : '') + TENS[Math.floor(n / 10)];
+  else w += ONES[n];
+  return w;
+}
+
+/**
+ * Numbers in words for the voice (Qwen3-TTS reads "27" as "20 Zimt"). Only
+ * 21…2999: up to 20 the voice is right and keeps "ein/eine" to itself;
+ * versions, times and ports (digits glued to . : / @) stay as they are.
+ */
+export function sayNumbers(text: string): string {
+  return text
+    .replace(/(?<![\d.,:/@])(\d+)\s?%/g, (m, d) => { const n = Number(d); return n > 20 && n < 3000 ? `${sayNumbers(d)} Prozent` : m; })
+    .replace(/(?<![\d.,:/@\w])(\d+)(?![\d:/@]|[.,]\d)/g, (m, d) => {
+      const n = Number(d);
+      if (n <= 20 || n >= 3000) return m;
+      const w = germanWord(n);
+      return w.endsWith('ein') ? w + 's' : w;
+    });
 }

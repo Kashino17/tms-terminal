@@ -12,13 +12,15 @@ import { LlmOffline, type ChatMsg, type LlmEvent, type ToolCall, type ToolSpec }
 import type { RemMemory } from './memory';
 import { systemPrompt } from './persona';
 import type { RemTerminal, RemTermState, TerminalBoard } from './terminals';
-import { langOf, langRuns, SentenceStream, speakable } from './text';
+import { langOf, langRuns, sayNumbers, SentenceStream, speakable } from './text';
 import { runTool, TOOL_SPECS, type RemCard, type RemPanel, type ToolCtx } from './tools';
 
 export const LOOK_AHEAD = 2;
 const MAX_ROUNDS = 4;
 /** The phone shows the words with a 3 s countdown; without any answer nothing is sent. */
 const CONFIRM_TIMEOUT_MS = 8000;
+/** Tools that only change what the room shows — their result tells the model nothing new. */
+const DISPLAY_TOOLS = new Set(['show', 'learn']);
 const YES_RE = /^\s*(ja|jap|jo|yes|klar|okay|ok|mach|drück|gerne|bitte ja)\b/i;
 
 export type RemState = 'listen' | 'think' | 'speak' | 'wait' | 'sleep';
@@ -170,7 +172,8 @@ export class RemSession {
       for (let round = 0; round < MAX_ROUNDS; round++) {
         let said = '';
         const calls: ToolCall[] = [];
-        const ss = new SentenceStream();
+        // The answer's first words: a short first piece, so Rem starts speaking sooner.
+        const ss = new SentenceStream({ eagerFirst: !turn.spokeAny && turn.seq === 0 });
         for await (const ev of this.deps.llm({ model, messages, tools: TOOL_SPECS, signal: turn.ctl.signal })) {
           if (!live()) return;
           if (ev.type === 'text') { said += ev.delta; for (const s of ss.push(ev.delta)) this.voice(turn, s); }
@@ -187,6 +190,8 @@ export class RemSession {
           if (r.ui?.panel) this.deps.send({ type: 'rem:panel', payload: r.ui.panel });
           messages.push({ role: 'tool', content: r.result, tool_call_id: call.id });
         }
+        // Already answered and only put something on screen: another round would just say it again.
+        if (said.trim() && calls.every((c) => DISPLAY_TOOLS.has(c.name))) { this.deps.memory.add({ role: 'assistant', content: said }); break; }
       }
     } catch (e) {
       if (!live()) return;
@@ -206,7 +211,8 @@ export class RemSession {
   private voice(turn: Turn, sentence: string): void {
     const { speech, urls } = speakable(sentence);
     turn.urls.push(...urls);
-    if (!speech) return;
+    // Nothing to say: empty, or only the punctuation left around a removed link.
+    if (!/[\p{L}\p{N}]/u.test(speech)) return;
     // A Russian word inside a German sentence gets its own piece in the Russian voice.
     for (const run of langOf(speech) === 'russian' ? [{ text: speech, lang: 'russian' as const }] : langRuns(speech)) this.voicePiece(turn, run.text, run.lang);
   }
@@ -218,7 +224,8 @@ export class RemSession {
       while (this.turn === turn && seq > this.played_ + LOOK_AHEAD) await new Promise<void>((r) => { this.wake = r; });
       if (this.turn !== turn) return;
       try {
-        const out = await this.deps.synth(speech, { ref: this.deps.voice.ref, refText: this.deps.voice.refText, lang });
+        // The voice reads digits badly; the subtitle keeps them.
+        const out = await this.deps.synth(lang === 'german' ? sayNumbers(speech) : speech, { ref: this.deps.voice.ref, refText: this.deps.voice.refText, lang });
         if (this.turn !== turn) return;
         if (!turn.spokeAny) { turn.spokeAny = true; this.setState('speak'); }
         this.deps.send({ type: 'rem:speech', payload: { turn: turn.id, seq, text: speech, lang, audio: out.audio.toString('base64'), ms: out.ms, envelope: out.envelope, last: false } });

@@ -52,7 +52,7 @@ const fn = (name: string, description: string, properties: Record<string, unknow
   ({ type: 'function', function: { name, description, parameters: { type: 'object', properties, required } } });
 
 export const TOOL_SPECS: ToolSpec[] = [
-  fn('terminals', 'Alle Terminals mit Gerät, Zustand (working/done/waiting/asking/idle) und offener Frage.'),
+  // No 'terminals' tool: the list is in the system prompt of every turn — offering it cost a whole extra round (~1 s). runTool still answers it.
   fn('recap', 'Was in einem Terminal zuletzt passiert ist (für eine Zusammenfassung). Zeigt das Paneel.', { terminal: term }, ['terminal']),
   fn('screen', 'Die letzten Zeilen des Bildschirms eines Terminals.', { terminal: term }, ['terminal']),
   fn('approve', 'Drückt die Zustimmung einer wartenden Freigabe. NUR wenn der Nutzer in diesem Satz klar zugestimmt hat.', { terminal: term }, ['terminal']),

@@ -62,3 +62,23 @@ test('langRuns: russische Wörter im deutschen Satz werden russisch gesprochen',
   assert.deepEqual(langRuns('Fünf Terminals laufen.'), [{ text: 'Fünf Terminals laufen.', lang: 'german' }]);
   assert.deepEqual(langRuns('Молодец, очень хорошо!'), [{ text: 'Молодец, очень хорошо!', lang: 'russian' }]);
 });
+
+test('sayNumbers: deutsche Zahlwörter für die Stimme (sie liest „27“ als „20 Zimt“)', async () => {
+  const { sayNumbers } = await import('./text');
+  assert.equal(sayNumbers('27 von 27 Tests grün.'), 'siebenundzwanzig von siebenundzwanzig Tests grün.');
+  assert.equal(sayNumbers('Seit 14 Minuten, 3 Terminals.'), 'Seit 14 Minuten, 3 Terminals.', 'bis 20 liest die Stimme selbst richtig (und „ein/eine“ bleibt ihr überlassen)');
+  assert.equal(sayNumbers('Es sind 21, 30, 99, 100, 101 und 1234.'), 'Es sind einundzwanzig, dreißig, neunundneunzig, hundert, hunderteins und tausendzweihundertvierunddreißig.');
+  assert.equal(sayNumbers('86 % geschafft'), 'sechsundachtzig Prozent geschafft');
+  assert.equal(sayNumbers('sharp@0.34.2 um 14:30, Port 8767'), 'sharp@0.34.2 um 14:30, Port 8767', 'Versionen, Uhrzeiten, große Zahlen bleiben');
+});
+
+test('SentenceStream eagerFirst: das erste Stück endet schon am ersten Komma (Rem fängt früher an)', async () => {
+  const { SentenceStream } = await import('./text');
+  const ss = new SentenceStream({ eagerFirst: true });
+  assert.deepEqual(ss.push('Pinterest Scraper ist fertig, '), ['Pinterest Scraper ist fertig,']);
+  assert.deepEqual(ss.push('alle 27 Tests grün, der Rest läuft. Und'), ['alle 27 Tests grün, der Rest läuft.'], 'danach wieder ganze Sätze');
+  const short = new SentenceStream({ eagerFirst: true });
+  assert.deepEqual(short.push('Ja, klar. '), ['Ja, klar.'], 'zu kurz vor dem Komma: ganzer Satz');
+  const plain = new SentenceStream();
+  assert.deepEqual(plain.push('Pinterest Scraper ist fertig, '), [], 'ohne eagerFirst wie bisher');
+});
