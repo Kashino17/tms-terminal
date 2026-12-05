@@ -1,0 +1,20 @@
+{
+  "_": "Rem's reaction clips: per kind the lines to voice (text = shown and spoken). Tags per engine: [laugh] etc. are added by the engine, not here.",
+  "sorry": ["Oh – sorry, sag du.", "Oh, entschuldige – erzähl.", "Ups, sorry. Sag.", "Ah, sorry – du zuerst."],
+  "go_on": ["Ja? Sag.", "Mhm, erzähl.", "Ja, sag ruhig.", "Ja?"],
+  "what": ["Mhm?", "Ja?", "Hm?"],
+  "mhm": ["Mhm.", "Mhm-hm.", "Hm-hm.", "Mhm, ja."],
+  "ah": ["Ah.", "Ahh, okay.", "Ach so."],
+  "laugh": ["Haha!", "Hahaha.", "Ha, haha."],
+  "giggle": ["Hihi.", "Hihihi.", "Hehe."],
+  "wow": ["Wow!", "Woah.", "Wow, echt?"],
+  "oh_no": ["Oh nein.", "Oh nein …", "Ohje."],
+  "aww": ["Ohhh.", "Ach, du …", "Oh, wie süß."],
+  "sigh": ["Haaach.", "Hach …", "Ahhh …"],
+  "gasp": ["Oh!", "Hah!", "Huch!"],
+  "pant": ["Hah … hah …", "Hah … hah … hah …", "Hhh … hah …"],
+  "hum": ["Mmm-hmm …", "Hmmm …", "Mhm-mhm …"],
+  "moan_soft": ["Mmmh …", "Mmh … ahh …", "Hmmm …"],
+  "moan": ["Mmmh … ahh …", "Ahh … mmh …", "Ohh … mmmh …"],
+  "moan_intense": ["Ahh … ahh … mmmh!", "Oh … ahh … ja …", "Ahh … ja … ahh!"]
+}

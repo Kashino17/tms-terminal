@@ -16,6 +16,6 @@ test('planClips: leerer Speicher lädt alles; doppelte Ids nur einmal', () => {
 });
 
 test('clipFileName: nur sichere Zeichen im Dateinamen', () => {
-  assert.equal(clipFileName('sorry-1'), 'rem-clip-sorry-1.wav');
-  assert.equal(clipFileName('../böse/name'), 'rem-clip-___b_se_name.wav');
+  assert.equal(clipFileName('sorry-1'), 'rem-clip-sorry-1.mp3');
+  assert.equal(clipFileName('../böse/name'), 'rem-clip-___b_se_name.mp3');
 });

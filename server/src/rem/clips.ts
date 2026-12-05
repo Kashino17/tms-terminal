@@ -3,7 +3,7 @@
  * "mhm", a laugh, a sigh, a moan. They play the moment the Mac decides — no model,
  * no voice rendering in between (06.12.: interrupted, she just went silent).
  *
- * `<dir>/index.json` lists the clips; each `file` is a 16-bit WAV next to it.
+ * `<dir>/index.json` lists the clips; each `file` is an MP3 next to it (like her spoken pieces).
  */
 import * as fs from 'node:fs';
 import * as os from 'node:os';

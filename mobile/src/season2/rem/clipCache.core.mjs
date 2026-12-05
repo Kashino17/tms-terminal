@@ -12,5 +12,5 @@ export function planClips(known, incoming) {
 
 /** @param {string} id */
 export function clipFileName(id) {
-  return `rem-clip-${id.replace(/[^A-Za-z0-9_-]/g, '_')}.wav`;
+  return `rem-clip-${id.replace(/[^A-Za-z0-9_-]/g, '_')}.mp3`;
 }
