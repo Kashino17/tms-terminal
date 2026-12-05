@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Rem-Kreis halten = mit Rem sprechen, ohne den Raum zu oeffnen: eine Sprechblase neben dem Kreis zeigt deine Worte live und Rems Antwort, woertliches Senden mit 3-s-Leiste und X zum Stoppen. Tippen oeffnet weiter den Raum, Ziehen verschiebt. Braucht das Mac-Update (tms-terminal update)." \
+            --notes "Rem ueberall: Rem schwebt auf Wunsch auch ausserhalb von TMS ueber jeder App (Einstellungen > Diktat > Bubble > Rem ueberall). Halten = sprechen, sie antwortet mit Stimme und Sprechblase; Tippen oeffnet den Raum; zum z z ziehen = 15 Min. Ruhe. Meldungen vorlesen (fertige/wartende Terminals) abschaltbar. Braucht die Bedienungshilfe der Diktat-Bubble und das Mac-Update (tms-terminal update)." \
             --latest
