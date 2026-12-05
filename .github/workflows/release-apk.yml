@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Rem formuliert Anweisungen an Terminals jetzt selbst und vollstaendig (Karte: Von Rem formuliert, 5 bis 12 s zum Lesen und Stoppen). Woertlich nur bei genau so, woertlich, eins zu eins oder Diktat (Sag Claude: ...). Braucht das Mac-Update (tms-terminal update)." \
+            --notes "Rem reagiert jetzt wie ein Mensch, wenn du reinredest: Ihre Stimme wird sofort leiser. Bei mhm, ja oder Lachen redet sie weiter (und lacht mit), bei warte oder stopp hoert sie auf und fragt Mhm?, bei echtem Reinreden sagt sie Oh, sorry, sag du. Waehrend du erzaehlst, wirft sie in deinen Pausen mhm, ah, wow oder oh nein ein. Lachen, Seufzen und Stoehnen in ihren Antworten sind echte Aufnahmen ihrer Stimme statt vorgelesener Buchstaben. Mac-Teil: tms-terminal update." \
             --latest
