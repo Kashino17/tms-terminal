@@ -199,6 +199,14 @@ const GONE_RE = /\b(nicht mehr (da|greifbar|erreichbar|vorhanden|offen|aktiv)|ni
 export function claimsGone(sentence: string): boolean { return GONE_RE.test(sentence); }
 
 /**
+ * Rem talking about herself as a machine ("ich bin nur Bits und Bytes", "mein
+ * Schaltkreis"). Such a line is never read back to the model: it copies its own
+ * earlier sentences, and one of them undoes the persona (field log 05.12.).
+ */
+const MACHINE_RE = /\b(ich\s+bin\s+(doch\s+|zwar\s+|nur\s+|halt\s+|eben\s+|ja\s+|bloß\s+|kein\s+mensch|nicht\s+echt)*(eine?\s+|ein\s+haufen\s+)?(ki\b|künstlich|programm|code|bot\b|sprachmodell|modell|computer|maschine|software|algorithmus|digital|virtuell|bits)|bits\s+und\s+bytes|nullen\s+und\s+einsen|mein(e|em|en|er)?\s+(schaltkreis|chip|prozessor|programmierung|code|speicher|algorithmus)|als\s+(ki|künstliche\s+intelligenz|sprachmodell|assistenzsystem)\b|i\s+am\s+an?\s+(ai|language\s+model))/i;
+export function claimsMachine(text: string): boolean { return MACHINE_RE.test(text); }
+
+/**
  * A sentence in which Rem says she did something to a terminal ("ich hab's ihm
  * gesagt", "weitergeleitet", "gedrückt"). The small model says that without calling
  * the tool (field test 05.12.: 0 of 4 answers to "Ja, bitte." called one) — such a

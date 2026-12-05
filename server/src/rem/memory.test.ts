@@ -41,3 +41,25 @@ test('RemMemory: speichert von selbst — das Gespräch übersteht einen Server-
   for (let i = 0; i < 50 && read().length === 0; i++) await new Promise((r) => setTimeout(r, 20));
   assert.deepEqual(read(), ['Merk dir das', 'Gemerkt.']);
 });
+
+test('RemMemory: Gedächtnis aus einem alten Charakter (oder alte Datei ohne Stempel) wird nicht übernommen', async () => {
+  const file = tmp();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify([{ role: 'assistant', content: 'Ich bin nur Bits und Bytes.' }]));
+  assert.deepEqual(new RemMemory(file).load(), [], 'alte Datei ohne Stempel');
+  const a = new RemMemory(file, 1000, 'alt');
+  a.add({ role: 'user', content: 'hi' });
+  await a.save();
+  assert.equal(new RemMemory(file, 1000, 'alt').load().length, 1, 'gleicher Charakter: bleibt');
+  assert.deepEqual(new RemMemory(file, 1000, 'neu').load(), [], 'neuer Charakter: frisch');
+});
+
+test('RemMemory: clear() vergisst alles, auch nach einem Neustart', async () => {
+  const file = tmp();
+  const m = new RemMemory(file);
+  m.add({ role: 'user', content: 'a' }, { role: 'assistant', content: 'b' });
+  m.clear();
+  await m.save();
+  assert.deepEqual(m.load(), []);
+  assert.deepEqual(new RemMemory(file).load(), []);
+});

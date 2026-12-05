@@ -233,7 +233,8 @@
   function openHist() { renderHist(); histSheet.classList.add('is-on'); requestAnimationFrame(() => { histList.scrollTop = histList.scrollHeight; }); }
   histSheet.addEventListener('click', (e) => {
     if (e.target === histSheet || e.target.closest('[data-h="close"]')) histSheet.classList.remove('is-on');
-    else if (e.target.closest('.rl-hist__clear')) { hist = []; histKeep(); renderHist(); }
+    // Leeren = also Rem's own memory on the Mac (she starts fresh, not only this list).
+    else if (e.target.closest('.rl-hist__clear')) { hist = []; histKeep(); renderHist(); try { window.__remOut && window.__remOut('forget', {}); } catch (err) { /* noop */ } }
   });
 
   /* Blase ein-/ausklappen: eingeklappt bleibt nur ein kleiner Hinweis am Kreis (gemerkt). */

@@ -1,12 +1,17 @@
 /**
  * Rem remembers the conversation across closing the room: the last 40 plain
  * messages (what was said, not the tool traffic in between).
+ *
+ * The file is stamped with the persona it was spoken under. A new persona starts
+ * with an empty memory: the model copies its own earlier sentences, so an old
+ * "ich bin nur Bits und Bytes" kept her a machine under the new character (05.12.).
  */
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { ChatMsg } from './llm';
 import { logger } from '../utils/logger';
+import { PERSONA_ID } from './persona';
 
 const KEEP = 40;
 
@@ -16,17 +21,28 @@ export class RemMemory {
 
   // TMS_REM_HISTORY: test runs (scripts/rem-e2e.ts) keep their chat out of Rem's real memory.
   // Every change reaches the disk saveDelayMs later (one write for a whole turn).
-  constructor(private file = process.env.TMS_REM_HISTORY || path.join(os.homedir(), '.tms-terminal', 'rem', 'history.json'), private saveDelayMs = 1000) {
-    this.msgs = RemMemory.read(file);
+  constructor(private file = process.env.TMS_REM_HISTORY || path.join(os.homedir(), '.tms-terminal', 'rem', 'history.json'), private saveDelayMs = 1000, private persona = PERSONA_ID) {
+    this.msgs = RemMemory.read(file, persona);
   }
 
-  private static read(file: string): ChatMsg[] {
+  private static read(file: string, persona: string): ChatMsg[] {
     try {
       const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-      return Array.isArray(data) ? data.filter((m) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string').slice(-KEEP) : [];
+      // Older files are a bare array (no persona) — they belong to an old character.
+      if (!data || Array.isArray(data) || data.persona !== persona || !Array.isArray(data.msgs)) {
+        logger.info('[rem] memory from another persona — starting fresh');
+        return [];
+      }
+      return data.msgs.filter((m: ChatMsg) => m && (m.role === 'user' || m.role === 'assistant') && typeof m.content === 'string').slice(-KEEP);
     } catch {
       return [];
     }
+  }
+
+  /** Forget everything (the app's "Leeren" in Rem's history). */
+  clear(): void {
+    this.msgs = [];
+    this.scheduleSave();
   }
 
   load(): ChatMsg[] { return this.msgs.map((m) => ({ ...m })); }
@@ -60,7 +76,7 @@ export class RemMemory {
   async save(): Promise<void> {
     await fs.promises.mkdir(path.dirname(this.file), { recursive: true });
     const tmp = `${this.file}.${process.pid}.tmp`;
-    await fs.promises.writeFile(tmp, JSON.stringify(this.msgs, null, 1));
+    await fs.promises.writeFile(tmp, JSON.stringify({ persona: this.persona, msgs: this.msgs }, null, 1));
     await fs.promises.rename(tmp, this.file);
   }
 }

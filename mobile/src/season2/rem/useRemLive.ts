@@ -392,6 +392,9 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
         stopVoice();
         send('rem:stop');
         return true;
+      case 'rem:forget':
+        send('rem:forget');
+        return true;
       case 'rem:mic':
         s.muted = payload.muted === true;
         void syncMic();

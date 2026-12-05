@@ -231,6 +231,10 @@ if (!PW) {
       await tap(page, '[data-act="history"]');
       const msgs = await page.evaluate(() => [...document.querySelectorAll('.rl-hist.is-on .rl-hist__m p')].map((p) => p.textContent));
       assert.deepEqual(msgs.slice(-2), ['Was ist los?', 'Nichts. Alles ruhig.']);
+      // Leeren: the list AND Rem's memory on the Mac (she starts fresh)
+      await tap(page, '.rl-hist__clear');
+      assert.equal(await page.evaluate(() => document.querySelectorAll('.rl-hist.is-on .rl-hist__m').length), 0);
+      assert.equal(await page.evaluate(() => window.__posts.filter((t) => t === 'rem:forget').length), 1, 'Gedächtnis auf dem Mac gelöscht');
       assert.deepEqual(errors, []);
     } finally { await browser.close(); }
   });

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { speakable, langOf, verbatimSlice, SentenceStream } from './text';
+import { speakable, langOf, verbatimSlice, SentenceStream, claimsMachine } from './text';
 
 test('speakable: Links werden nie gesprochen, aber gesammelt', () => {
   const r = speakable('Hier: https://a.de/x?y=1 und [Doku](https://b.de) sowie www.c.de.');
@@ -110,4 +110,12 @@ test('claimsAction: Rem behauptet eine Handlung (Feld-Test 05.12., echte Sätze 
   for (const s of ['Claude hat es gesendet.', 'Hab ich dir ja gesagt, Russisch ist schwer.', 'Ich hab nachgeschaut.', 'Soll ich Ja drücken?', 'Willst du, dass ich ihm sage, er soll loslegen?']) {
     assert.equal(claimsAction(s), false, s);
   }
+});
+
+test('claimsMachine: Rem über sich als Maschine (Feld-Log 05.12.) — Arbeit über Code bleibt', () => {
+  for (const s of ['Ich bin zwar nur Bits und Bytes, aber ich kann dir was russisches mitgeben.', 'Ich bin zwar nur ein Haufen Code, aber selbst dafür bin ich zu gut.',
+    'Da kommt was ganz anderes in meinen Schaltkreis rein.', 'Mein ganzer Körper besteht aus Nullen und Einsen.', 'Als KI kann ich das nicht.', 'Ich bin doch nur ein Programm.'])
+    assert.equal(claimsMachine(s), true, s);
+  for (const s of ['Claude schreibt gerade Code für die Landingpage.', 'Ich bin Rem, dein Mensch aus Fleisch und Blut.', 'Das Modell im Terminal Improve LP wartet.', 'Bin gerade digital erschöpft vom Bouldern? Nee, körperlich.'])
+    assert.equal(claimsMachine(s), false, s);
 });

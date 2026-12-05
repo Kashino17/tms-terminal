@@ -217,6 +217,7 @@ export function createRemConnection(send0: (m: Out) => void, deps: HubDeps = DEF
         case 'rem:close': log('[rem] room closed'); voiceNow.stopped(); closeRoom(); break;
         case 'rem:type': if (typeof p.text === 'string') get().hear(p.text.slice(0, 4000)); break;
         case 'rem:stop': voiceNow.stopped(); session?.stop(); break;
+        case 'rem:forget': log('[rem] memory cleared'); memory.clear(); break;
         case 'rem:played': if (typeof p.seq === 'number') { voiceNow.played(p.seq); session?.played(p.seq); } break;
         case 'rem:confirm': if (typeof p.id === 'string') session?.confirm(p.id, p.ok === true); break;
         case 'rem:vad': {

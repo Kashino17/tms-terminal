@@ -12,7 +12,7 @@ import { LlmOffline, type ChatMsg, type LlmEvent, type ToolCall, type ToolSpec }
 import type { RemMemory } from './memory';
 import { systemPrompt } from './persona';
 import type { RemTerminal, RemTermState, TerminalBoard } from './terminals';
-import { langOf, langRuns, sayNumbers, SentenceStream, speakable, splitActions, claimsGone, claimsAction } from './text';
+import { langOf, langRuns, sayNumbers, SentenceStream, speakable, splitActions, claimsGone, claimsAction, claimsMachine } from './text';
 import { runTool, TOOL_SPECS, type RemCard, type RemPanel, type ToolCtx } from './tools';
 
 export const LOOK_AHEAD = 2;
@@ -266,7 +266,7 @@ export class RemSession {
     const messages: ChatMsg[] = [
       { role: 'system', content: systemPrompt(this.deps.now?.() ?? new Date(), this.deps.board.list()) },
       // An old "that terminal is gone" is stale by definition — fed back, the model repeats it.
-      ...this.deps.memory.load().filter((m) => !(m.role === 'assistant' && claimsGone(String(m.content ?? '')))),
+      ...this.deps.memory.load().filter((m) => !(m.role === 'assistant' && (claimsGone(String(m.content ?? '')) || claimsMachine(String(m.content ?? ''))))),
       user,
     ];
     if (fromUser) this.deps.memory.add(user);
