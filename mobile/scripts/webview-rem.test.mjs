@@ -35,6 +35,15 @@ if (!PW) {
     page.on('pageerror', (e) => errors.push(e.message));
     // Like useRemLive: hands out the avatar, echoes minimize back to the page.
     await page.addInitScript(() => {
+      // Counts what the avatar draws: a closed room must not render (field 05.12.: everything stuttered).
+      window.__draws = 0;
+      for (const C of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
+        if (!C) continue;
+        for (const f of ['drawElements', 'drawArrays']) {
+          const orig = C.prototype[f];
+          C.prototype[f] = function (...a) { window.__draws++; return orig.apply(this, a); };
+        }
+      }
       window.__posts = [];
       window.__msgs = [];
       window.ReactNativeWebView = { postMessage: (s) => {
@@ -192,6 +201,26 @@ if (!PW) {
       assert.deepEqual(await rows(), ['rem-everywhere', 'rem-announce']);
       await page.evaluate(() => document.querySelector('[data-st-switch="bubble.remAnnounce"]').click());
       assert.deepEqual(await sent(), [{ key: 'remEverywhere', value: true }, { key: 'remAnnounce', value: false }]);
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+  });
+
+  test('Raum zu: die Figur zeichnet nicht mehr — minimiert (Blase) schon', async () => {
+    const { browser, page, errors } = await boot();
+    const drawsIn = async (ms) => { await page.evaluate(() => { window.__draws = 0; }); await page.waitForTimeout(ms); return page.evaluate(() => window.__draws); };
+    try {
+      await tap(page, '.rl-fab');
+      await page.waitForTimeout(2500);   // avatar loads into the room
+      assert.ok(await drawsIn(500) > 0, 'offen: sie lebt');
+      await tap(page, '.rl [data-act="min"]');
+      assert.ok(await drawsIn(500) > 0, 'minimiert: die Blase zeigt sie');
+      await tap(page, '.rl-bubble');
+      await tap(page, '.rl [data-act="end"]');
+      await page.waitForTimeout(800);    // closing transition
+      assert.equal(await drawsIn(1000), 0, 'geschlossen: keine Bilder mehr');
+      await tap(page, '.rl-fab');
+      await page.waitForTimeout(800);
+      assert.ok(await drawsIn(500) > 0, 'wieder offen: sie lebt wieder');
       assert.deepEqual(errors, []);
     } finally { await browser.close(); }
   });

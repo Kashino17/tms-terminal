@@ -286,6 +286,32 @@
   const lip = { level: 0, target: 0, vowel: [1, 0, 0, 0, 0], vt: 0 };
   const VOWELS = ['ParamA', 'ParamI', 'ParamU', 'ParamE', 'ParamO'];
 
+  /**
+   * She is drawn only while she can be seen: the room open, or the bubble on screen, and the
+   * app in front. The render loop used to run forever after the first open — ~24 000 draw
+   * calls a second behind a closed room made the whole app stutter (field 05.12.).
+   */
+  let renderOffTimer = 0;
+  function syncRender() {
+    if (!app) return;
+    const on = !document.hidden && (room.classList.contains('is-open') || bubble.classList.contains('is-on'));
+    const tickers = [app.ticker, PIXI.Ticker && PIXI.Ticker.shared].filter(Boolean);
+    clearTimeout(renderOffTimer);
+    if (on) { tickers.forEach((t) => { if (!t.started) t.start(); }); return; }
+    // Off after the closing fade, so she does not freeze mid-transition.
+    renderOffTimer = setTimeout(() => {
+      if (!document.hidden && (room.classList.contains('is-open') || bubble.classList.contains('is-on'))) return;
+      tickers.forEach((t) => { if (t.started) t.stop(); });
+    }, 650);
+  }
+  function watchRender() {
+    const mo = new MutationObserver(syncRender);
+    mo.observe(room, { attributes: true, attributeFilter: ['class'] });
+    mo.observe(bubble, { attributes: true, attributeFilter: ['class'] });
+    document.addEventListener('visibilitychange', syncRender);
+    syncRender();
+  }
+
   async function initAvatar() {
     if (!window.PIXI || !PIXI.live2d) return;
     app = new PIXI.Application({ view: q.canvas, backgroundAlpha: 0, antialias: true, resolution: Math.min(window.devicePixelRatio || 1, 2), autoDensity: true, resizeTo: q.ava });
@@ -300,6 +326,7 @@
       // The heart drawn by the magic motions renders as a black outline in pixi — hide it.
       cm.setPartOpacityById('PartHeart', 0);
     });
+    let lastLvl = '';
     app.ticker.add(() => {
       lip.level += (lip.target - lip.level) * 0.45;
       if (lip.target > 0.05) {
@@ -307,9 +334,13 @@
         if (lip.vt > 95) { lip.vt = 0; const v = [0, 0, 0, 0, 0]; v[Math.random() < .45 ? 0 : 1 + Math.floor(Math.random() * 4)] = 1; v[0] = Math.max(v[0], .35); lip.vowel = v; }
       }
       if (hearing) return;
-      const l = lip.level.toFixed(3);
+      // Only real changes: every write restyles the room and the bubble.
+      const l = lip.level.toFixed(2);
+      if (l === lastLvl) return;
+      lastLvl = l;
       room.style.setProperty('--lvl', l); bubble.style.setProperty('--lvl', l);
     });
+    watchRender();
     new ResizeObserver(() => { if (q.canvas.parentElement === q.ava) { app.resize(); fit(frameMode, true); } }).observe(q.ava);
     fit('full', true);
   }
