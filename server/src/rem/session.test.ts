@@ -10,7 +10,8 @@ import * as fs from 'node:fs';
 
 type Round = LlmEvent[] | Error;
 
-function setup(rounds: Round[], over: Partial<RemDeps> = {}) {
+function setup(rounds: Round[], over: Partial<Omit<RemDeps, 'toolBase'>> & { toolBase?: Partial<RemDeps['toolBase']> } = {}) {
+  const { toolBase: tb, ...rest } = over;
   const out: RemOut[] = [];
   const seen: ChatMsg[][] = [];
   const board = new TerminalBoard({ sessions: () => [{ id: 'p1' }], title: () => 'Pinterest Scraper', device: 'Mac' });
@@ -29,8 +30,8 @@ function setup(rounds: Round[], over: Partial<RemDeps> = {}) {
     voice: { ref: '/r.wav', refText: 'Привет' },
     board,
     memory: new RemMemory(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'rem-s-')), 'h.json')),
-    toolBase: { board, readRecap: async () => 'x', screen: async () => null, press: () => true, paste: async () => true, peerAction: () => {} },
-    ...over,
+    ...rest,
+    toolBase: { board, readRecap: async () => 'x', screen: async () => null, press: () => true, paste: async () => true, peerAction: () => {}, ...tb },
   };
   const s = new RemSession(deps);
   session = s;
@@ -189,4 +190,105 @@ test('Nachschauen dauert: sofort ein kurzer Satz, bevor die Antwort kommt', asyn
   assert.match(said[0], /Moment|schau/i, said.join(' | '));
   assert.match(said[said.length - 1], /Parser repariert/);
   assert.ok(lines.some((l) => l.includes('recap(Pinterest Scraper)')), lines.join('\n'));
+});
+
+// ── Feld-Test 05.12.: Meldungen nur „X ist fertig.“, und „Terminal ist weg“ ohne nachzusehen ──
+
+const screenOf = (rows: string[]) => async () => ({ rows, cursorX: 0, cursorY: rows.length - 1, cols: 80 });
+
+test('Meldung: Rem fasst von sich aus zusammen, was fertig ist und was er tun muss (Bildschirm im Zug)', async () => {
+  const { s, out, seen, board } = setup([[{ type: 'text', delta: 'Der Parser ist durch, alle Tests grün. Er fragt, ob er pushen soll.' }]],
+    { toolBase: { screen: screenOf(['42 Tests grün', 'Soll ich pushen?']) } });
+  s.open();
+  board.noteActivity('p1', { task: 'Parser', state: 'working' });
+  board.noteActivity('p1', { task: 'Parser', state: 'done' });
+  await done(out);
+  const note = String(seen[0]?.at(-1)?.content ?? '');
+  assert.match(note, /Pinterest Scraper/);
+  assert.match(note, /Soll ich pushen\?/, 'Bildschirm-Ende steckt in der Meldung');
+  const texts = speech(out).map((p) => p.text).filter(Boolean);
+  assert.equal(texts.join(' '), 'Der Parser ist durch, alle Tests grün. Er fragt, ob er pushen soll.');
+  assert.ok(out.some((m) => m.type === 'rem:card'), 'Karte kommt sofort');
+});
+
+test('Meldung ohne LM Studio → wenigstens der feste Satz', async () => {
+  const { s, out, board } = setup([], { model: async () => null });
+  s.open();
+  board.noteActivity('p1', { task: 'Parser', state: 'working' });
+  board.noteActivity('p1', { task: 'Parser', state: 'done' });
+  await done(out);
+  assert.deepEqual(speech(out).map((p) => p.text).filter(Boolean), ['Pinterest Scraper ist fertig.']);
+});
+
+test('„Das Terminal ist nicht mehr da“ ohne Werkzeug wird nicht gesprochen — Rem muss es richtig machen', async () => {
+  const { s, out, seen } = setup([
+    [{ type: 'text', delta: 'Na, das Terminal scheint gerade nicht mehr da zu sein. Soll ich die Übersicht ziehen?' }],
+    [{ type: 'text', delta: 'Gut, ich sag es ihm.' }],
+  ]);
+  s.open(); s.hear('Ja, bitte.');
+  await done(out);
+  const texts = speech(out).map((p) => p.text).filter(Boolean);
+  assert.ok(!texts.some((t) => /nicht mehr da/.test(t)), `nicht gesprochen: ${JSON.stringify(texts)}`);
+  assert.deepEqual(texts, ['Gut, ich sag es ihm.']);
+  const hint = String(seen[1]?.at(-1)?.content ?? '');
+  assert.match(hint, /Pinterest Scraper/, 'Hinweis nennt die offenen Terminals');
+});
+
+test('alte „Terminal ist weg“-Sätze aus dem Gedächtnis gehen nicht ans Modell', async () => {
+  const { s, out, seen } = setup([[{ type: 'text', delta: 'Okay.' }]]);
+  const mem = (s as unknown as { deps: RemDeps }).deps.memory;
+  mem.add({ role: 'assistant', content: 'Kein Stress, das Terminal scheint sich schon selbst beendet zu haben.' });
+  mem.add({ role: 'assistant', content: 'Improve LP baut gerade.' });
+  s.open(); s.hear('Und jetzt?');
+  await done(out);
+  const sent = seen[0].map((m) => String(m.content)).join('\n');
+  assert.ok(!/selbst beendet/.test(sent));
+  assert.match(sent, /Improve LP baut gerade/);
+});
+
+test('„Ich hab’s ihm gesagt“ ohne Werkzeug wird nicht gesprochen — Rem muss es wirklich tun', async () => {
+  const { s, out, seen } = setup([
+    [{ type: 'text', delta: "Ich hab's ihm gesagt, er legt los." }],
+    [{ type: 'text', delta: 'Moment, das mach ich richtig.' }],
+  ]);
+  s.open(); s.hear('Sag Pinterest Scraper, er soll weitermachen.');
+  await done(out);
+  const texts = speech(out).map((p) => p.text).filter(Boolean);
+  assert.ok(!texts.some((t) => /gesagt/.test(t)), JSON.stringify(texts));
+  assert.match(String(seen[1]?.at(-1)?.content ?? ''), /send_words/);
+});
+
+const waitFor = async (f: () => unknown, ms = 3000) => { const until = Date.now() + ms; while (!f() && Date.now() < until) await new Promise((r) => setTimeout(r, 10)); return f(); };
+
+test('„Ja, bitte.“ auf Rems Angebot → der Server schickt es selbst ab, ohne Modell, an das Terminal, über das sie sprach', async () => {
+  const pasted: string[] = [];
+  const { s, out, seen } = setup([
+    [{ type: 'tools', calls: [{ id: 'c1', name: 'screen', args: '{"terminal":"Pinterest Scraper"}' }] }],
+    [{ type: 'text', delta: 'Er fragt, ob der Plan passt. Willst du, dass ich ihm sage, er soll loslegen?' }],
+  ], { toolBase: { paste: async (sid, t) => { pasted.push(`${sid} ${t}`); return true; } } });
+  s.open(); s.hear('Was ist bei dem Scraper los?');
+  await done(out);
+  out.length = 0;
+  s.hear('Ja, bitte.');
+  const conf = await waitFor(() => out.find((m) => m.type === 'rem:confirm')) as { payload: { id: string; text: string } } | undefined;
+  assert.ok(conf, 'Countdown erscheint');
+  assert.equal(conf.payload.text, 'Ja, bitte.');
+  s.confirm(conf.payload.id, true);
+  await done(out);
+  assert.deepEqual(pasted, ['p1 Ja, bitte.\r']);
+  assert.equal(seen.length, 2, 'kein weiterer Modell-Zug');
+  assert.match(speech(out).map((p) => p.text).join(' '), /Pinterest Scraper hat deine Antwort/);
+});
+
+test('ein Ja mit eigenem Inhalt nach dem Angebot geht ans Modell (das schickt dann seine Worte)', async () => {
+  const { s, out, seen } = setup([
+    [{ type: 'text', delta: 'Pinterest Scraper fragt nach dem Plan. Soll ich ihm sagen, er soll loslegen?' }],
+    [{ type: 'text', delta: 'Okay.' }],
+  ]);
+  s.open(); s.hear('Was ist beim Scraper?');
+  await done(out);
+  out.length = 0;
+  s.hear('Ja, aber sag ihm, er soll erst mit Phase eins anfangen.');
+  await done(out);
+  assert.equal(seen.length, 2);
 });

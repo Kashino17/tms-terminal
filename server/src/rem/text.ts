@@ -189,3 +189,21 @@ export function sayNumbers(text: string): string {
       return w.endsWith('ein') ? w + 's' : w;
     });
 }
+
+/**
+ * A sentence that says a terminal is gone / finished / unreachable. Rem must never
+ * claim that from memory: the list in the prompt is the truth (field test 05.12.:
+ * "das Terminal ist nicht mehr da" a second after she had read it).
+ */
+const GONE_RE = /\b(nicht mehr (da|greifbar|erreichbar|vorhanden|offen|aktiv)|nicht (erreichbar|greifbar)|sich (wohl |schon |gerade )?(selbst |selber )?beendet|(ist|wurde) (wohl |schon |gerade )?(beendet|geschlossen)|existiert nicht mehr|gibt('s| es) nicht mehr)\b/i;
+export function claimsGone(sentence: string): boolean { return GONE_RE.test(sentence); }
+
+/**
+ * A sentence in which Rem says she did something to a terminal ("ich hab's ihm
+ * gesagt", "weitergeleitet", "gedrückt"). The small model says that without calling
+ * the tool (field test 05.12.: 0 of 4 answers to "Ja, bitte." called one) — such a
+ * sentence is only true when a tool ran.
+ */
+const TOLD_RE = /\bhab\S*\s+(ich\s+)?((es|das)\s+)?(ihm|ihr|claude|codex|gemini|dem terminal|an ihn)\b[^.!?]{0,30}\b(gesagt|gegeben|geschickt|gesendet|ausgerichtet|weitergeleitet|weitergegeben|rübergeschoben|übermittelt)\b/i;
+const DID_RE = /\bhab\S*\s+(ich\s+)?[^.!?]{0,25}\b(gesendet|abgeschickt|weitergeleitet|weitergegeben|rübergeschoben|übermittelt|gedrückt|freigegeben|ausgerichtet)\b/i;
+export function claimsAction(sentence: string): boolean { return TOLD_RE.test(sentence) || DID_RE.test(sentence); }

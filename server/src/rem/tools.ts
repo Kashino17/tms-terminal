@@ -112,6 +112,10 @@ export async function runTool(call: ToolCall, ctx: ToolCtx): Promise<{ result: s
       const screen = await ctx.screen(t.id);
       const cls = screen ? classifyScreen(screen) : null;
       if (!cls || cls.key === null || (cls.kind !== 'permission' && cls.kind !== 'confirm')) {
+        // An AI waiting at its input ("Passt der Plan?"): his yes is an answer — sent as he said it.
+        if (t.cli && cls?.kind === 'none' && ctx.utterance.trim()) {
+          return runTool({ ...call, name: 'send_words', args: JSON.stringify({ terminal: t.name, from_word: ctx.utterance.trim().split(/\s+/)[0] }) }, ctx);
+        }
         return { result: 'Die Frage ist nicht mehr da — nichts gedrückt.' };
       }
       if (!ctx.press(t.id, cls.key)) return { result: 'Das Terminal reagiert nicht.' };

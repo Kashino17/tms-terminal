@@ -130,7 +130,7 @@ export class TerminalBoard {
 }
 
 /** Letters and digits only, lower case, accents folded: "Improve, LP" → "improvelp". */
-function normName(s: string): string {
+export function normName(s: string): string {
   return s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
 }
 

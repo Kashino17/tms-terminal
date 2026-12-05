@@ -100,3 +100,14 @@ test('splitActions: andere Regieanweisungen verschwinden, Fettes bleibt Text', a
   assert.deepEqual(splitActions('Rechne 2 * 3 * 4.'), [{ text: 'Rechne 2 * 3 * 4.', pauseMs: 0 }], 'Malzeichen sind keine Anweisung');
   assert.deepEqual(splitActions('*pause*'), [], 'nur eine Pause: nichts zu sagen (die Pause gilt dem nächsten Stück)');
 });
+
+test('claimsAction: Rem behauptet eine Handlung (Feld-Test 05.12., echte Sätze des Modells)', async () => {
+  const { claimsAction } = await import('./text');
+  for (const s of ["Ich hab's ihm gesagt – er darf loslegen.", 'Ich habe es genau so an ihn weitergeleitet.', 'Ich hab’s rübergeschoben.',
+    "Ich hab's ihm weitergegeben.", 'Habe ich dir ausgerichtet – Claude legt los.', 'Alles klar, ich hab ihm den Startsignal gegeben.', "Ich hab's ihm jetzt gesagt."]) {
+    assert.equal(claimsAction(s), true, s);
+  }
+  for (const s of ['Claude hat es gesendet.', 'Hab ich dir ja gesagt, Russisch ist schwer.', 'Ich hab nachgeschaut.', 'Soll ich Ja drücken?', 'Willst du, dass ich ihm sage, er soll loslegen?']) {
+    assert.equal(claimsAction(s), false, s);
+  }
+});

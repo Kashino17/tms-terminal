@@ -110,3 +110,14 @@ test('unbekannter Name: das Ergebnis nennt die echten Terminals (sonst erfindet 
   assert.match(r.result, /Notizen/);
   assert.match(r.result, /nicht beendet|läuft noch|nie.*beendet/i);
 });
+
+test('approve, aber keine Freigabe offen und Claude wartet auf eine Antwort → seine Worte gehen wörtlich raus (mit Countdown)', async () => {
+  const board = new TerminalBoard({ sessions: () => [{ id: 'r1', processName: 'claude' }], title: () => 'Rems room', device: 'Mac' });
+  const asked: string[] = [];
+  const { c, log } = ctx({ board, userSaidYes: true, utterance: 'Ja, bitte.', confirm: async (w) => { asked.push(w); return true; } },
+    { rows: ['Passt der Plan so?', '', '╭──────╮', '│ >    │', '╰──────╯', '  ? for shortcuts'], cursorX: 4, cursorY: 3, cols: 80 });
+  const r = await runTool(call('approve', { terminal: 'Rems room (Mac, claude)' }), c);
+  assert.deepEqual(asked, ['Ja, bitte.']);
+  assert.deepEqual(log, ['paste r1 Ja, bitte.\r']);
+  assert.match(r.result, /gesendet/i);
+});
