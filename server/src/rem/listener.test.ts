@@ -1,0 +1,166 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { RemListener, type ListenerDeps } from './listener';
+import type { PcmStream } from '../audio/adts-pcm';
+
+/**
+ * Fakes: one uploaded byte = one 32 ms frame (512 samples) whose amplitude is byte/100.
+ * The fake VAD rates a frame by its amplitude; the fake Whisper writes one "wort"
+ * per loud frame — so texts show exactly which audio was transcribed.
+ */
+const FRAME = 512;
+function fakePcm(): PcmStream {
+  let bytes: number[] = [];
+  return {
+    push(b: Buffer) { bytes.push(...b); },
+    async samples() { const s = new Float32Array(bytes.length * FRAME); bytes.forEach((v, i) => s.fill(v / 100, i * FRAME, (i + 1) * FRAME)); return s; },
+    get bytes() { return bytes.length; },
+    release() { bytes = []; },
+  };
+}
+const fakeVad = { probs: async (_s: string, pcm: Float32Array) => { const out: number[] = []; for (let i = 0; i + FRAME <= pcm.length; i += FRAME) out.push(pcm[i]); return out; }, reset: () => {} };
+// Remainders are not kept by the fake: the listener always hands whole frames.
+
+function setup(over: Partial<ListenerDeps> = {}) {
+  const sent: Array<{ type: string; payload: Record<string, unknown> }> = [];
+  const heard: string[] = [];
+  const logs: string[] = [];
+  let clock = 0;
+  const deps: ListenerDeps = {
+    openPcm: fakePcm,
+    vad: fakeVad,
+    transcribe: async (s) => {
+      let loud = 0, junk = false;
+      for (let i = 0; i + FRAME <= s.length; i += FRAME) { if (s[i] >= 0.5) loud++; if (Math.abs(s[i] - 0.77) < 1e-6) junk = true; }
+      if (junk) return 'Untertitel der Amara.org-Community';
+      return loud ? `${Array(loud).fill('wort').join(' ')}.` : '';
+    },
+    fix: (t) => t,
+    send: (m) => sent.push(m),
+    heard: (t) => heard.push(t),
+    log: (m) => logs.push(m),
+    now: () => clock,
+    ...over,
+  };
+  const l = new RemListener(deps);
+  let offset = 0;
+  /** Streams frames like the phone: chunks of 5 frames (160 ms), the clock moves with them. */
+  async function stream(id: string, frames: number[]) {
+    for (let i = 0; i < frames.length; i += 5) {
+      const data = Buffer.from(frames.slice(i, i + 5));
+      l.handle({ type: 'dictation:chunk', payload: { id, offset, data: data.toString('base64') } });
+      offset += data.length; clock += data.length * 32;
+      await l.idle();
+    }
+  }
+  return { l, sent, heard, logs, stream, total: () => offset, deps };
+}
+const frames = (...plan: Array<[number, number]>) => plan.flatMap(([v, n]) => Array(n).fill(v));
+const of = (sent: Array<{ type: string; payload: Record<string, unknown> }>, type: string) => sent.filter((m) => m.type === type).map((m) => m.payload);
+
+test('Freisprechen: Teiltexte vor dem Satzende, dann genau ein final und heard()', async () => {
+  const { l, sent, heard, stream } = setup();
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-a', format: 'adts', mode: 'free' } });
+  await stream('rem-a', frames([5, 10], [90, 40], [5, 30]));
+  const partials = of(sent, 'rem:partial');
+  const finals = partials.filter((p) => p.final);
+  assert.equal(finals.length, 1);
+  assert.ok(partials.findIndex((p) => !p.final && String(p.text).length) < partials.indexOf(finals[0]), 'Teiltext vor dem Ende');
+  assert.equal(heard.length, 1);
+  assert.equal(heard[0].split(' ').length, 40, 'der ganze Satz, inkl. Vorlauf');
+  assert.equal(of(sent, 'rem:speech_started').length, 1);
+  assert.equal(of(sent, 'rem:speech_stopped').length, 1);
+});
+
+test('Freisprechen: zwei Sätze mit Pause → zwei Äußerungen', async () => {
+  const { l, heard, stream } = setup();
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-b', format: 'adts', mode: 'free' } });
+  await stream('rem-b', frames([5, 10], [90, 20], [5, 30], [90, 15], [5, 30]));
+  assert.deepEqual(heard.map((h) => h.split(' ').length), [20, 15]);
+});
+
+test('Halten: Pausen beenden nichts, dictation:end liefert sofort ein final + dictation:result', async () => {
+  const { l, sent, heard, stream, total } = setup();
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-c', format: 'adts', mode: 'ptt' } });
+  await stream('rem-c', frames([90, 20], [5, 40], [90, 10]));
+  assert.equal(heard.length, 0, 'Denkpause beim Halten beendet nichts');
+  l.handle({ type: 'dictation:end', payload: { id: 'rem-c', totalBytes: total() } });
+  await l.idle();
+  assert.equal(heard.length, 1);
+  assert.equal(heard[0].split(' ').length, 30);
+  const res = of(sent, 'dictation:result');
+  assert.equal(res.length, 1);
+  assert.equal(res[0].text, heard[0]);
+});
+
+test('ohne mode (App ≤ 1.163.2) gilt Halten: das Ende kommt vom Handy', async () => {
+  const { l, heard, stream, total } = setup();
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-d', format: 'adts' } });
+  await stream('rem-d', frames([90, 20], [5, 40]));
+  assert.equal(heard.length, 0);
+  l.handle({ type: 'dictation:end', payload: { id: 'rem-d', totalBytes: total() } });
+  await l.idle();
+  assert.equal(heard.length, 1);
+});
+
+test('short ptt is dropped silently', async () => {
+  const { l, sent, heard, stream, total } = setup();
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-e', format: 'adts', mode: 'ptt' } });
+  await stream('rem-e', frames([90, 4], [5, 5]));
+  l.handle({ type: 'dictation:end', payload: { id: 'rem-e', totalBytes: total() } });
+  await l.idle();
+  assert.deepEqual(heard, []);
+  assert.equal(of(sent, 'dictation:result')[0]?.text, '', 'App bekommt ein leeres Ergebnis und hört weiter zu');
+});
+
+test('Halluzination „Untertitel der Amara.org-Community“ wird verworfen', async () => {
+  const { l, heard, stream, total, logs } = setup();
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-f', format: 'adts', mode: 'ptt' } });
+  await stream('rem-f', frames([77, 30]));
+  l.handle({ type: 'dictation:end', payload: { id: 'rem-f', totalBytes: total() } });
+  await l.idle();
+  assert.deepEqual(heard, []);
+  assert.ok(logs.some((m) => /dropped/.test(m)));
+});
+
+test('resume after reconnect delivers one final', async () => {
+  const { l, sent, heard, stream, total } = setup();
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-g', format: 'adts', mode: 'ptt' } });
+  await stream('rem-g', frames([90, 20]));
+  l.handle({ type: 'dictation:end', payload: { id: 'rem-g', totalBytes: total() } });
+  l.handle({ type: 'dictation:end', payload: { id: 'rem-g', totalBytes: total() } });
+  await l.idle();
+  l.handle({ type: 'dictation:resume', payload: { id: 'rem-g' } });
+  await l.idle();
+  assert.equal(heard.length, 1);
+  const st = of(sent, 'dictation:state').at(-1)!;
+  assert.equal(st.status, 'done');
+  assert.equal(st.text, heard[0]);
+});
+
+test('vad failure falls back to energy', async () => {
+  const { l, heard, stream, logs } = setup({ vad: { probs: async () => { throw new Error('vad down'); }, reset: () => {} } });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-h', format: 'adts', mode: 'free' } });
+  await stream('rem-h', frames([3, 40], [90, 30], [3, 30]));
+  assert.equal(heard.length, 1);
+  assert.equal(heard[0].split(' ').length, 30);
+  assert.equal(logs.filter((m) => /loudness/.test(m)).length, 1, 'einmal geloggt');
+});
+
+test('ack nach jedem chunk, Lücke → state receiving', async () => {
+  const { l, sent } = setup();
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-i', format: 'adts', mode: 'free' } });
+  l.handle({ type: 'dictation:chunk', payload: { id: 'rem-i', offset: 0, data: Buffer.from([5, 5]).toString('base64') } });
+  l.handle({ type: 'dictation:chunk', payload: { id: 'rem-i', offset: 9, data: Buffer.from([5]).toString('base64') } });
+  await l.idle();
+  assert.deepEqual(of(sent, 'dictation:ack').map((p) => p.bytes), [0, 2, 2]);
+  assert.deepEqual(of(sent, 'dictation:state').map((p) => [p.status, p.bytes]), [['receiving', 2]]);
+});
+
+test('nur rem-Kennungen gehören dem Zuhörer', () => {
+  const { l } = setup();
+  assert.equal(l.handle({ type: 'dictation:start', payload: { id: 'd-123', format: 'adts' } }), false);
+  assert.equal(l.handle({ type: 'dictation:start', payload: { id: 'rem-x', format: 'adts' } }), true);
+  assert.equal(l.handle({ type: 'rem:ptt_end', payload: { id: 'rem-x' } }), true);
+  assert.equal(l.handle({ type: 'rem:open', payload: {} }), false);
+});

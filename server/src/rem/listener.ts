@@ -1,0 +1,346 @@
+/**
+ * Rem's ears on the Mac. The phone only streams its microphone (the dictation
+ * upload with "rem-…" ids); here Silero rates every 32 ms, the turn detector
+ * decides when the user starts and stops, and Whisper writes along while he
+ * speaks (`rem:partial`). The finished utterance goes to the session once.
+ *
+ * Two modes per recording:
+ * - free: the room listens hands-free — a pause ends the utterance.
+ * - ptt:  held to talk — only releasing (dictation:end) ends it; pauses to think
+ *         are fine. Apps up to v1.163.2 send no mode: they cut by themselves,
+ *         so their recordings are treated like a hold.
+ */
+import type { PcmStream } from '../audio/adts-pcm';
+import { createTurns, type TurnEvent } from './turns';
+
+export interface ListenerDeps {
+  openPcm(): PcmStream;
+  /** Null or failing: listening falls back to loudness (logged once). */
+  vad: { probs(stream: string, pcm: Float32Array): Promise<number[]>; reset(stream: string): void } | null;
+  transcribe(samples: Float32Array): Promise<string>;
+  /** The dictionary: known mishearings corrected. */
+  fix(text: string): string;
+  send(m: { type: string; payload: Record<string, unknown> }): void;
+  /** One finished utterance, worth answering. */
+  heard(text: string): void;
+  log(m: string): void;
+  now(): number;
+}
+
+type Mode = 'free' | 'ptt';
+type Msg = { type?: unknown; payload?: unknown };
+
+const RATE = 16000;
+const FRAME = 512;
+/** A new live text at most this often (each costs one or two short Whisper runs). */
+const PARTIAL_MS = 500;
+/** Inner pause that freezes the text before it (not transcribed again). */
+const FREEZE_PAUSE_FRAMES = Math.ceil(350 / 32);
+const SPEECH_PROB = 0.5;
+const SILENCE_PROB = 0.35;
+/** Less audio than this is not worth a Whisper run. */
+const MIN_SAMPLES = 0.3 * RATE;
+/** Less speech than this is a cough, a click, a word from the next table. */
+const MIN_SPEECH_SECS = 0.4;
+/** What Whisper writes on noise (trained on subtitled video). */
+const JUNK_RE = /untertitel|vielen dank fürs zuschauen|bis zum nächsten mal|copyright|♪/i;
+const MAX_BYTES = 8 * 1024 * 1024;
+/** The loudness fallback learns the room from the last 8 s. */
+const ENERGY_FRAMES = 250;
+/** After a hold is released the last bytes may still be on the way; then it ends with what is there. */
+const PTT_GRACE_MS = 2000;
+/** Finished recordings answer a late resume for this long. */
+const DONE_TTL_MS = 2 * 60_000;
+
+interface Utt {
+  n: number;
+  /** First sample of the utterance (with padding). */
+  from: number;
+  /** Text up to `fixedTo` is final; only what follows is transcribed again. */
+  fixed: string;
+  fixedTo: number;
+  partials: number;
+  lastPartialAt: number;
+  lastSent: string;
+}
+
+interface Rec {
+  id: string;
+  mode: Mode;
+  pcm: PcmStream;
+  received: number;
+  endTotal: number | null;
+  status: 'receiving' | 'processing' | 'done';
+  /** Samples already rated (whole frames). */
+  vadAt: number;
+  probs: number[];
+  energy: number[];
+  turns: ReturnType<typeof createTurns>;
+  utt: Utt | null;
+  /** Text of the last kept utterance: the old app's dictation:result. */
+  text: string;
+  work: Promise<void>;
+  passQueued: boolean;
+  pttTimer: NodeJS.Timeout | null;
+  doneAt: number;
+}
+
+export class RemListener {
+  private recs = new Map<string, Rec>();
+  private uttSeq = 0;
+  private vadDown = false;
+
+  constructor(private deps: ListenerDeps) {}
+
+  /** True when the message was Rem's microphone (handled here). */
+  handle(msg: Msg): boolean {
+    const type = typeof msg.type === 'string' ? msg.type : '';
+    const p = (msg.payload ?? {}) as Record<string, unknown>;
+    const id = typeof p.id === 'string' ? p.id : '';
+    if (type === 'rem:ptt_end') { if (id.startsWith('rem-')) this.pttEnd(id); return true; }
+    if (!type.startsWith('dictation:') || !id.startsWith('rem-')) return false;
+    switch (type) {
+      case 'dictation:start': this.start(id, p.mode === 'free' ? 'free' : 'ptt'); break;
+      case 'dictation:chunk': {
+        if (typeof p.offset !== 'number' || !Number.isInteger(p.offset) || p.offset < 0 || typeof p.data !== 'string') break;
+        this.chunk(id, p.offset, Buffer.from(p.data, 'base64'));
+        break;
+      }
+      case 'dictation:end':
+        if (typeof p.totalBytes === 'number' && Number.isInteger(p.totalBytes) && p.totalBytes >= 0) this.end(id, p.totalBytes);
+        break;
+      case 'dictation:cancel': this.drop(id); break;
+      case 'dictation:resume': {
+        const r = this.recs.get(id);
+        if (r) this.sendState(r); else this.out('dictation:state', { id, status: 'unknown', bytes: 0 });
+        break;
+      }
+      default: break;
+    }
+    return true;
+  }
+
+  /** Resolves once every queued pass and transcription is through (tests, shutdown). */
+  async idle(): Promise<void> {
+    for (let i = 0; i < 100; i++) {
+      const works = [...this.recs.values()].map((r) => r.work);
+      await Promise.all(works);
+      if ([...this.recs.values()].every((r, k) => r.work === works[k] && !r.passQueued)) return;
+    }
+  }
+
+  dispose(): void {
+    for (const id of [...this.recs.keys()]) this.drop(id);
+  }
+
+  // ── upload (same contract as the dictation manager: ack, state, result) ──
+
+  private start(id: string, mode: Mode): void {
+    this.sweep();
+    let r = this.recs.get(id);
+    if (!r) {
+      r = {
+        id, mode, pcm: this.deps.openPcm(), received: 0, endTotal: null, status: 'receiving',
+        vadAt: 0, probs: [], energy: [],
+        turns: mode === 'ptt' ? createTurns({ endMs: Infinity, unfinishedMs: Infinity }) : createTurns(),
+        utt: null, text: '', work: Promise.resolve(), passQueued: false, pttTimer: null, doneAt: 0,
+      };
+      this.recs.set(id, r);
+    }
+    this.out('dictation:ack', { id, bytes: r.received });
+  }
+
+  private chunk(id: string, offset: number, data: Buffer): void {
+    const r = this.recs.get(id);
+    if (!r) { this.out('dictation:state', { id, status: 'unknown', bytes: 0 }); return; }
+    if (offset + data.length > MAX_BYTES) { this.out('dictation:error', { id, message: 'Aufnahme zu groß' }); this.drop(id); return; }
+    if (r.status === 'receiving' && offset <= r.received && offset + data.length > r.received) {
+      const tail = data.subarray(r.received - offset);
+      r.pcm.push(tail);
+      r.received += tail.length;
+    }
+    this.out('dictation:ack', { id, bytes: r.received });
+    if (r.status !== 'receiving') return;
+    // A gap: a chunk got lost on the way — the phone re-positions on `state`.
+    if (offset > r.received) { this.sendState(r); return; }
+    if (r.endTotal !== null && r.received >= r.endTotal) this.complete(r);
+    else this.schedule(r);
+  }
+
+  private end(id: string, total: number): void {
+    const r = this.recs.get(id);
+    if (!r) { this.out('dictation:state', { id, status: 'unknown', bytes: 0 }); return; }
+    if (r.status !== 'receiving') { this.sendState(r); return; }
+    r.endTotal = total;
+    if (r.received < total) { this.sendState(r); return; }   // the phone resends from here
+    this.complete(r);
+  }
+
+  private pttEnd(id: string): void {
+    const r = this.recs.get(id);
+    if (!r || r.status !== 'receiving' || r.pttTimer) return;
+    r.pttTimer = setTimeout(() => { r.pttTimer = null; if (r.status === 'receiving') this.complete(r); }, PTT_GRACE_MS);
+    r.pttTimer.unref?.();
+  }
+
+  private drop(id: string): void {
+    const r = this.recs.get(id);
+    if (!r) return;
+    if (r.pttTimer) clearTimeout(r.pttTimer);
+    r.pcm.release();
+    this.deps.vad?.reset(id);
+    this.recs.delete(id);
+  }
+
+  private sweep(): void {
+    const now = this.deps.now();
+    for (const [id, r] of this.recs) if (r.status === 'done' && now - r.doneAt > DONE_TTL_MS) this.recs.delete(id);
+  }
+
+  private sendState(r: Rec): void {
+    this.out('dictation:state', { id: r.id, status: r.status, bytes: r.received, ...(r.status === 'done' ? { text: r.text } : {}) });
+  }
+
+  private out(type: string, payload: Record<string, unknown>): void { this.deps.send({ type, payload }); }
+
+  // ── listening ──
+
+  private schedule(r: Rec): void {
+    if (r.passQueued) return;
+    r.passQueued = true;
+    r.work = r.work.then(async () => { r.passQueued = false; await this.pass(r); }).catch((e) => this.deps.log(`[rem] listen pass failed: ${(e as Error)?.message ?? e}`));
+  }
+
+  /** The whole upload is in: rate the rest, end what is open, answer the phone. */
+  private complete(r: Rec): void {
+    r.status = 'processing';
+    if (r.pttTimer) { clearTimeout(r.pttTimer); r.pttTimer = null; }
+    r.work = r.work.then(async () => {
+      const s = await this.pass(r);
+      for (const ev of r.turns.endNow(r.vadAt / (RATE / 1000))) await this.onTurn(r, ev, s);
+      r.status = 'done';
+      r.doneAt = this.deps.now();
+      this.out('dictation:result', { id: r.id, text: r.text });
+      r.pcm.release();
+      this.deps.vad?.reset(r.id);
+    }).catch((e) => this.deps.log(`[rem] listen end failed: ${(e as Error)?.message ?? e}`));
+  }
+
+  /** Rates the new audio, acts on starts and ends, refreshes the live text. */
+  private async pass(r: Rec): Promise<Float32Array> {
+    const s = await r.pcm.samples();
+    const upto = Math.floor(s.length / FRAME) * FRAME;
+    if (upto > r.vadAt) {
+      const atMs = r.vadAt / (RATE / 1000);
+      const probs = await this.rate(r, s.subarray(r.vadAt, upto));
+      r.vadAt = upto;
+      r.probs.push(...probs);
+      for (const ev of r.turns.feed(probs, atMs)) await this.onTurn(r, ev, s);
+    }
+    if (r.utt && this.deps.now() - r.utt.lastPartialAt >= PARTIAL_MS) await this.partial(r, r.utt, s);
+    return s;
+  }
+
+  private async rate(r: Rec, pcm: Float32Array): Promise<number[]> {
+    if (this.deps.vad && !this.vadDown) {
+      try { return await this.deps.vad.probs(r.id, pcm); } catch (e) {
+        this.vadDown = true;
+        this.deps.log(`[rem] speech detector down (${(e as Error)?.message ?? e}) — listening by loudness`);
+      }
+    }
+    return this.loudness(r, pcm);
+  }
+
+  /** Without Silero: frame loudness against the room's floor (20th percentile), as a probability. */
+  private loudness(r: Rec, pcm: Float32Array): number[] {
+    const out: number[] = [];
+    for (let i = 0; i + FRAME <= pcm.length; i += FRAME) {
+      let sum = 0;
+      for (let k = i; k < i + FRAME; k++) sum += pcm[k] * pcm[k];
+      const db = 10 * Math.log10(sum / FRAME + 1e-12);
+      r.energy.push(db);
+      if (r.energy.length > ENERGY_FRAMES) r.energy.shift();
+      const floor = [...r.energy].sort((a, b) => a - b)[Math.floor(r.energy.length * 0.2)];
+      out.push(db > floor + 12 ? 0.9 : db > floor + 6 ? 0.4 : 0.1);
+    }
+    return out;
+  }
+
+  private async onTurn(r: Rec, ev: TurnEvent, s: Float32Array): Promise<void> {
+    if (ev.type === 'start') {
+      const now = this.deps.now();
+      const from = Math.round(ev.fromMs * (RATE / 1000));
+      r.utt = { n: ++this.uttSeq, from, fixed: '', fixedTo: from, partials: 0, lastPartialAt: now, lastSent: '' };
+      this.out('rem:speech_started', { utt: r.utt.n });
+      return;
+    }
+    const u = r.utt;
+    if (!u) return;
+    r.utt = null;
+    this.out('rem:speech_stopped', { utt: u.n });
+    const t0 = this.deps.now();
+    const end = Math.min(Math.round(ev.atMs * (RATE / 1000)), s.length);
+    const tail = end - u.fixedTo >= MIN_SAMPLES ? await this.text(s.subarray(u.fixedTo, end)) : '';
+    const text = join(u.fixed, tail);
+    const speech = this.speechSecs(r, u.from, end);
+    const why = speech < MIN_SPEECH_SECS ? 'too short' : !/\p{L}/u.test(text) ? 'no words' : JUNK_RE.test(text) ? 'noise text' : '';
+    if (why) {
+      this.deps.log(`[rem] dropped utterance ${u.n} (${why}, speech ${speech.toFixed(1)}s, end by ${ev.by})`);
+      this.out('rem:partial', { utt: u.n, text: '', final: true });
+      return;
+    }
+    r.text = text;
+    this.out('rem:partial', { utt: u.n, text, final: true });
+    this.deps.log(`[rem] heard ${text.length} chars (speech ${speech.toFixed(1)}s, end by ${ev.by}, partials ${u.partials}, final +${this.deps.now() - t0}ms)`);
+    this.deps.heard(text);
+  }
+
+  /** Live text: freeze what lies before the last inner pause, transcribe the rest again. */
+  private async partial(r: Rec, u: Utt, s: Float32Array): Promise<void> {
+    u.lastPartialAt = this.deps.now();
+    const end = Math.min(r.vadAt, s.length);
+    const cut = this.pauseCut(r, u.fixedTo, end);
+    if (cut !== null && cut - u.fixedTo >= MIN_SAMPLES) {
+      u.fixed = join(u.fixed, await this.text(s.subarray(u.fixedTo, cut)));
+      u.fixedTo = cut;
+    }
+    const tail = end - u.fixedTo >= MIN_SAMPLES ? await this.text(s.subarray(u.fixedTo, end)) : '';
+    if (r.utt !== u) return;   // ended meanwhile: the final says it
+    const text = join(u.fixed, tail);
+    u.partials++;
+    r.turns.setText(text);
+    const shown = JUNK_RE.test(text) ? '' : text;
+    if (shown !== u.lastSent) {
+      u.lastSent = shown;
+      this.out('rem:partial', { utt: u.n, text: shown, final: false });
+    }
+  }
+
+  /** Middle of the last silence of ≥ 350 ms that speech follows, between two sample positions. */
+  private pauseCut(r: Rec, from: number, to: number): number | null {
+    const a = Math.ceil(from / FRAME), b = Math.floor(to / FRAME);
+    let cut: number | null = null;
+    let run = 0;
+    for (let f = a; f < b; f++) {
+      if (r.probs[f] < SILENCE_PROB) { run++; continue; }
+      if (run >= FREEZE_PAUSE_FRAMES) cut = (f - Math.floor(run / 2)) * FRAME;
+      run = 0;
+    }
+    return cut;
+  }
+
+  private speechSecs(r: Rec, from: number, to: number): number {
+    let n = 0;
+    for (let f = Math.floor(from / FRAME); f < Math.ceil(to / FRAME) && f < r.probs.length; f++) if (r.probs[f] >= SPEECH_PROB) n++;
+    return (n * FRAME) / RATE;
+  }
+
+  private async text(samples: Float32Array): Promise<string> {
+    try { return this.deps.fix((await this.deps.transcribe(samples)).trim()); } catch (e) {
+      this.deps.log(`[rem] transcription failed: ${(e as Error)?.message ?? e}`);
+      return '';
+    }
+  }
+}
+
+function join(a: string, b: string): string { return [a, b].filter((x) => x.trim()).join(' ').trim(); }
