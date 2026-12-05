@@ -4,6 +4,7 @@
  * the reader, the voice, and the ears: the room's microphone streams into a
  * RemListener per connection, which hands finished utterances to the session).
  */
+import { ClipLibrary, type ClipKind } from './clips';
 import * as fs from 'node:fs';
 import { globalManager } from '../terminal/terminal.manager';
 import { titleStore } from '../terminal/titles';
@@ -34,7 +35,11 @@ export interface SessionLike {
   played(seq: number): void;
   confirm(id: string, ok: boolean): void;
   /** He talked over her (optional: older stand-ins have none). */
-  interrupt?(): void;
+  interrupt?(why?: 'stop' | 'talk'): void;
+  /** A reaction clip while the room is open (he laughed over her words). */
+  react?(kind: ClipKind): boolean;
+  /** Her reaction clips to the phone (at room open). */
+  sendClips?(): void;
   dispose(): void;
   readonly isOpen: boolean;
 }
@@ -46,7 +51,13 @@ export interface SessionOpts {
 }
 export interface ListenerLike { handle(msg: { type?: unknown; payload?: unknown }): boolean; dispose(): void }
 /** What the ears need from the room: her voice right now, and a way to cut her off. */
-export interface ListenerCtl { speaking(): string | null; recent(): string | null; interrupt(): void }
+export interface ListenerCtl {
+  speaking(): string | null; recent(): string | null;
+  interrupt(why?: 'stop' | 'talk'): void;
+  /** Her voice quieter (on) / back to full (off) while someone talks over her. */
+  duck(on: boolean): void;
+  react(kind: 'laugh'): void;
+}
 interface HubDeps {
   session(send: (m: Out) => void, opts?: SessionOpts): SessionLike;
   /** The ears of one connection (default: a RemListener on Silero + Whisper). */
@@ -178,8 +189,15 @@ function realListener(send: (m: Out) => void, heard: (text: string) => void, ctl
     heard,
     log: (l) => logger.info(l),
     now: () => Date.now(),
-    ...(ctl ? { speaking: ctl.speaking, recent: ctl.recent, interrupt: ctl.interrupt } : {}),
+    ...(ctl ? { speaking: ctl.speaking, recent: ctl.recent, interrupt: ctl.interrupt, duck: ctl.duck, react: ctl.react } : {}),
   });
+}
+
+let clipLib: ClipLibrary | null = null;
+/** One clip library for all rooms (read once; a missing library is just empty). */
+function sharedClips(): ClipLibrary {
+  if (!clipLib) { clipLib = new ClipLibrary(); clipLib.load(); logger.info(`[rem] clips: ${clipLib.all().length} loaded`); }
+  return clipLib;
 }
 
 function realSession(send: (m: Out) => void, opts?: SessionOpts): SessionLike {
@@ -188,6 +206,7 @@ function realSession(send: (m: Out) => void, opts?: SessionOpts): SessionLike {
   try { refText = fs.readFileSync(voice.refText, 'utf8').trim(); } catch { /* voice files missing: synth fails, subtitles remain */ }
   return new RemSession({
     send,
+    clips: sharedClips(),
     model,
     llm: (req) => streamChat(req),
     elsewhere: (model, context, heard) => spokeToSomeoneElse(model, context, heard),
@@ -242,7 +261,12 @@ export function createRemConnection(send0: (m: Out) => void, deps: HubDeps = DEF
       if (!session?.isOpen) return;
       log(`[rem] heard ${text.length} chars`);
       session.hear(text, { voice: true });
-    }, { speaking: () => voiceNow.now(), recent: () => voiceNow.recent(), interrupt: () => { voiceNow.stopped(); session?.interrupt?.(); } });
+    }, {
+      speaking: () => voiceNow.now(), recent: () => voiceNow.recent(),
+      interrupt: (why) => { voiceNow.stopped(); session?.interrupt?.(why); },
+      duck: (on) => send({ type: 'rem:duck', payload: { on } }),
+      react: (kind) => { session?.react?.(kind); },
+    });
     return ears;
   };
 
@@ -254,7 +278,7 @@ export function createRemConnection(send0: (m: Out) => void, deps: HubDeps = DEF
       if (!msg.type.startsWith('rem:')) return false;
       const p = (msg.payload ?? {}) as Record<string, unknown>;
       switch (msg.type) {
-        case 'rem:open': { deps.prewarm?.(); background = p.background === true; quiet = p.announce === false; log(`[rem] room open (${background ? 'bubble' : 'app'}${quiet ? ', quiet' : ''})`); const s = get(); s.open(p.greet === true); openRooms.set(s, background); roomsChanged(); break; }
+        case 'rem:open': { deps.prewarm?.(); background = p.background === true; quiet = p.announce === false; log(`[rem] room open (${background ? 'bubble' : 'app'}${quiet ? ', quiet' : ''})`); const s = get(); s.open(p.greet === true); s.sendClips?.(); openRooms.set(s, background); roomsChanged(); break; }
         case 'rem:close': log('[rem] room closed'); voiceNow.stopped(); closeRoom(); break;
         case 'rem:type': if (typeof p.text === 'string') get().hear(p.text.slice(0, 4000)); break;
         case 'rem:stop': voiceNow.stopped(); session?.stop(); break;

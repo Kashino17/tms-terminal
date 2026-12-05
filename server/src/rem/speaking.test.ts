@@ -96,3 +96,13 @@ test('EchoGate: zu kurze Stücke zählen nicht', () => {
   for (let k = 0; k < 3; k++) { for (let i = 0; i < 5; i++) g.feed([0.01], true); g.feed([0.01], false); }
   assert.equal(g.armed, false);
 });
+
+test('SpeechTracker: ein Clip (rem:clip) zählt als ihre Stimme, solange er läuft', () => {
+  let now = 0;
+  const t = new SpeechTracker(() => now);
+  t.sent({ type: 'rem:clip', payload: { id: 'c1', text: 'Oh – sorry, sag du.', ms: 900 } });
+  assert.equal(t.now(), 'Oh – sorry, sag du.');
+  now = 2000;
+  assert.equal(t.now(), null);
+  assert.equal(t.recent(), 'Oh – sorry, sag du.');
+});

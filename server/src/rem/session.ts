@@ -8,6 +8,7 @@
  * Terminal events (done, waiting, asking) become a card and a short sentence
  * — after the current turn, never in the middle of one.
  */
+import type { ClipKind, ClipLibrary } from './clips';
 import { LlmOffline, type ChatMsg, type LlmEvent, type ToolCall, type ToolSpec } from './llm';
 import type { RemMemory } from './memory';
 import { systemPrompt, situation } from './persona';
@@ -41,10 +42,18 @@ export type RemOut =
   | { type: 'rem:terminals'; payload: { terminals: RemTerminal[] } }
   | { type: 'rem:confirm'; payload: { id: string; text: string; own?: boolean; secs?: number; target: { id: string; name: string; device: string } } }
   /** He talked over her: the phone stops her voice now. */
-  | { type: 'rem:interrupt'; payload: { turn: number } };
+  | { type: 'rem:interrupt'; payload: { turn: number } }
+  /** Her reaction clips, sent once to the phone (played later by id). */
+  | { type: 'rem:clips'; payload: { clips: Array<{ id: string; kind: ClipKind; text: string; ms: number; audio: string }> } }
+  /** Play a clip: now (after a stop), or `after` the piece that is playing (she laughs along, then goes on). */
+  | { type: 'rem:clip'; payload: { id: string; text: string; ms: number; after?: boolean } }
+  /** Someone talks over her: her voice quieter (on) or back to full (off). */
+  | { type: 'rem:duck'; payload: { on: boolean } };
 
 export interface RemDeps {
   send(msg: RemOut): void;
+  /** Her reaction clips (none: she reacts as before, by going quiet). */
+  clips?: Pick<ClipLibrary, 'all' | 'pick' | 'audio' | 'has'>;
   model(): Promise<string | null>;
   llm(req: { model: string; messages: ChatMsg[]; tools: ToolSpec[]; signal: AbortSignal }): AsyncIterable<LlmEvent>;
   /** A heard sentence clearly meant for someone else (people in his room, a call, TV)? */
@@ -147,6 +156,8 @@ function eventLine(t: RemTerminal, more: boolean): string {
 }
 
 /** Tools that change something in a terminal. */
+/** "Oh – sorry, sag du." at most this often; in between the short "Ja? Sag.". */
+const SORRY_EVERY_MS = 3 * 60_000;
 const ACTION_TOOLS = new Set(['approve', 'choose', 'send_words', 'tell']);
 /** How long Rem's offer stands for a plain "ja". */
 const OFFER_TTL_MS = 3 * 60_000;
@@ -189,6 +200,8 @@ export class RemSession {
   private yesToShow: string | null = null;
   /** For the next turn of his: he said yes to her offer to pass something on (she words it). */
   private offerNote = '';
+  /** When she last said "Oh – sorry, sag du." (then "Ja? Sag." for a while). */
+  private sorryAt = -Infinity;
   /** What she said lately (for her own voice coming back through the mic). */
   private said: Array<{ at: number; text: string }> = [];
   private offBoard: () => void;
@@ -344,7 +357,7 @@ export class RemSession {
    * He talks over her (hands-free, his own words): she stops, and her memory keeps
    * only what the phone had played — not the rest she never got to say.
    */
-  interrupt(): void {
+  interrupt(why: 'stop' | 'talk' = 'talk'): void {
     const t = this.turn ?? this.lastTurn;
     if (!t) return;
     // Cut during "Hmm, Moment." — he was not done: his next words join his sentence.
@@ -359,8 +372,34 @@ export class RemSession {
       else this.deps.memory.add({ role: 'assistant', content: line });
     }
     this.deps.send({ type: 'rem:interrupt', payload: { turn: t.id } });
-    this.log(`[rem] turn ${t.id} interrupted after ${this.played_ + 1} piece(s)`);
+    this.log(`[rem] turn ${t.id} interrupted after ${this.played_ + 1} piece(s) (${why})`);
+    // Like a person: "Mhm?" to a stop; "Oh – sorry, sag du." — and the next time soon after just "Ja? Sag."
+    const sorry = this.nowMs() - this.sorryAt > SORRY_EVERY_MS;
+    const kind: ClipKind = why === 'stop' ? 'what' : sorry ? 'sorry' : 'go_on';
+    if (this.playClip(kind) && kind === 'sorry') this.sorryAt = this.nowMs();
     this.setState('listen');
+  }
+
+  /** All reaction clips to the phone, which keeps them ready (once per connection). */
+  sendClips(): void {
+    const lib = this.deps.clips;
+    if (!lib) return;
+    const clips = lib.all().flatMap((c) => { const a = lib.audio(c.id); return a ? [{ id: c.id, kind: c.kind, text: c.text, ms: c.ms, audio: a.toString('base64') }] : []; });
+    if (clips.length) this.deps.send({ type: 'rem:clips', payload: { clips } });
+  }
+
+  /** A reaction while the room is open (he laughed over her words): after the piece that plays. */
+  react(kind: ClipKind): boolean {
+    if (!this.open_) return false;
+    return this.playClip(kind, true);
+  }
+
+  private playClip(kind: ClipKind, after = false): boolean {
+    const c = this.deps.clips?.pick(kind);
+    if (!c) return false;
+    this.deps.send({ type: 'rem:clip', payload: { id: c.id, text: c.text, ms: c.ms, ...(after ? { after } : {}) } });
+    this.log(`[rem] clip ${kind} "${c.text}"${after ? ' (after the piece)' : ''}`);
+    return true;
   }
 
   /** The phone started playing piece `seq` of the current turn. */

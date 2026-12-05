@@ -19,6 +19,16 @@ export class SpeechTracker {
   constructor(private nowMs: () => number = Date.now) {}
 
   sent(m: { type: string; payload?: unknown }): void {
+    if (m.type === 'rem:clip') {
+      // A reaction clip plays at once (or right after the piece): her voice for its length.
+      const c = (m.payload ?? {}) as { text?: string; ms?: number };
+      if (!c.text) return;
+      const now = this.nowMs(), ms = typeof c.ms === 'number' ? c.ms : 0;
+      this.current = { seq: -1, until: now + ms + TAIL_MS };
+      this.pieces.set(-1, { text: c.text, ms });
+      this.last = { text: c.text, end: now + ms };
+      return;
+    }
     if (m.type !== 'rem:speech') return;
     const p = (m.payload ?? {}) as { turn?: number; seq?: number; text?: string; ms?: number; audio?: string };
     if (typeof p.turn !== 'number' || typeof p.seq !== 'number') return;

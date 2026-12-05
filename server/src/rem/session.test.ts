@@ -530,3 +530,57 @@ test('Als „nicht an sie“ eingestuft: geht nicht verloren — sein nächster 
   s.hear('Hast du mir überhaupt zugehört?', { voice: true }); await done(out);
   assert.match(String(seen.at(-1)?.at(-1)?.content), /Ich war am Meer\. Hast du mir überhaupt zugehört\?$/);
 });
+
+// 06.12.: talked over, she just went silent. Now a clip in her voice answers at once.
+function clipLib() {
+  const clips = [
+    { id: 'so', kind: 'sorry', text: 'Oh – sorry, sag du.', ms: 900, file: 'so.wav' },
+    { id: 'go', kind: 'go_on', text: 'Ja? Sag.', ms: 500, file: 'go.wav' },
+    { id: 'wh', kind: 'what', text: 'Mhm?', ms: 400, file: 'wh.wav' },
+    { id: 'la', kind: 'laugh', text: 'Hihi.', ms: 600, file: 'la.wav' },
+  ] as const;
+  return { all: () => clips.slice(), pick: (k: string) => clips.find((c) => c.kind === k) ?? null, audio: (id: string) => Buffer.from(`wav-${id}`), has: (k: string) => clips.some((c) => c.kind === k) };
+}
+const clipsOut = (out: RemOut[]) => out.filter((m) => m.type === 'rem:clip').map((m) => (m.payload as { id: string }).id);
+
+test('sendClips: alle Clips mit Ton ans Telefon', () => {
+  const { s, out } = setup([], { clips: clipLib() as never });
+  s.sendClips();
+  const m = out.find((x) => x.type === 'rem:clips');
+  const list = (m?.payload as { clips: Array<{ id: string; audio: string }> }).clips;
+  assert.equal(list.length, 4);
+  assert.equal(Buffer.from(list[0].audio, 'base64').toString(), 'wav-so');
+});
+
+test('interrupt(talk): erst rem:interrupt, dann „Oh – sorry, sag du.“; binnen 3 min danach nur „Ja? Sag.“', async () => {
+  const long: LlmEvent[] = Array.from({ length: 30 }, (_, i) => ({ type: 'text', delta: `Satz ${i} geht weiter. ` }));
+  const { s, out } = setup([long, long], { clips: clipLib() as never });
+  s.open(); s.hear('erzähl');
+  await waitFor(() => out.find((m) => m.type === 'rem:speech'));
+  s.interrupt('talk');
+  const iInt = out.findIndex((m) => m.type === 'rem:interrupt'), iClip = out.findIndex((m) => m.type === 'rem:clip');
+  assert.ok(iInt >= 0 && iClip > iInt, 'Clip nach dem Stopp');
+  s.hear('erzähl weiter');
+  await waitFor(() => out.filter((m) => m.type === 'rem:speech').length > 1 && out.findIndex((m, i) => i > iClip && m.type === 'rem:speech') > 0);
+  s.interrupt('talk');
+  assert.deepEqual(clipsOut(out), ['so', 'go']);
+});
+
+test('interrupt(stop) → „Mhm?“', async () => {
+  const long: LlmEvent[] = Array.from({ length: 30 }, (_, i) => ({ type: 'text', delta: `Satz ${i} geht weiter. ` }));
+  const { s, out } = setup([long], { clips: clipLib() as never });
+  s.open(); s.hear('erzähl');
+  await waitFor(() => out.find((m) => m.type === 'rem:speech'));
+  s.interrupt('stop');
+  assert.deepEqual(clipsOut(out), ['wh']);
+});
+
+test('react: Lachen nur bei offenem Raum, nach dem laufenden Stück (after)', () => {
+  const { s, out } = setup([], { clips: clipLib() as never });
+  assert.equal(s.react('laugh'), false);
+  assert.deepEqual(clipsOut(out), []);
+  s.open();
+  assert.equal(s.react('laugh'), true);
+  const m = out.find((x) => x.type === 'rem:clip');
+  assert.deepEqual(m?.payload, { id: 'la', text: 'Hihi.', ms: 600, after: true });
+});

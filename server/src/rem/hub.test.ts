@@ -172,3 +172,25 @@ test('Raum auf/zu steht im Log (Vordergrund oder Blase)', () => {
   c.handle({ type: 'rem:open', payload: { background: true, announce: false } });
   assert.deepEqual(logs.filter((l) => /room/.test(l)), ['[rem] room open (app)', '[rem] room closed', '[rem] room open (bubble, quiet)']);
 });
+
+// 06.12.: talked over → quieter at once, laugh along, "Oh – sorry, sag du." — wired through the hub.
+test('Reinreden: duck geht ans Handy, Lachen und Unterbrechen-Grund an die Sitzung, Clips beim Öffnen', () => {
+  const { s, calls } = stub();
+  const sx = s as SessionLike & { interrupt(why?: string): void; react(k: string): boolean; sendClips(): void };
+  sx.interrupt = (why) => { calls.push(`interrupt ${why}`); };
+  sx.react = (k) => { calls.push(`react ${k}`); return true; };
+  sx.sendClips = () => { calls.push('clips'); };
+  const out: Array<{ type: string; payload?: unknown }> = [];
+  const h: { ctl?: ListenerCtl } = {};
+  const c = createRemConnection((m) => out.push(m as never), {
+    session: () => s, setPeers: () => {},
+    listener: (_send, _h, k) => { h.ctl = k; return { handle: () => false, dispose: () => {} }; },
+  });
+  c.handle({ type: 'rem:open', payload: {} });
+  c.handle({ type: 'dictation:start', payload: { id: 'rem-y', format: 'adts' } });
+  h.ctl!.duck(true);
+  h.ctl!.react('laugh');
+  h.ctl!.interrupt('stop');
+  assert.deepEqual(out.filter((m) => m.type === 'rem:duck').map((m) => m.payload), [{ on: true }]);
+  assert.deepEqual(calls, ['open false', 'clips', 'react laugh', 'interrupt stop']);
+});
