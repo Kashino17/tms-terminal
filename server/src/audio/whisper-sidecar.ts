@@ -31,9 +31,9 @@ function findServerRoot(): string {
 }
 
 const SERVER_ROOT = findServerRoot();
-const SIDECAR_DIR = path.join(SERVER_ROOT, 'audio');
+export const SIDECAR_DIR = path.join(SERVER_ROOT, 'audio');
 const SIDECAR_SCRIPT = path.join(SIDECAR_DIR, 'whisper_sidecar_mlx.py');
-const VENV_PYTHON = path.join(SIDECAR_DIR, '.venv-mlx', 'bin', 'python3');
+export const VENV_PYTHON = path.join(SIDECAR_DIR, '.venv-mlx', 'bin', 'python3');
 
 /** Kann dieses Gerät diktieren? mlx-whisper gibt es nur auf dem Mac, und nur mit
  *  eingerichteter .venv-mlx. Die App blendet das Mikro aus, wenn kein Gerät im
