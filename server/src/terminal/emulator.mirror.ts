@@ -155,6 +155,22 @@ export class SessionMirror {
     return { rows, cursorX: buf.cursorX, cursorY: buf.cursorY, cols: this.term.cols };
   }
 
+  /**
+   * The newest `max` lines including the scrollback, up to where the content ends
+   * (Rem's panel: the whole recent conversation, not only the visible 30 lines — 06.12.).
+   */
+  recent(max: number): { lines: string[]; cols: number } {
+    const buf = this.term.buffer.active;
+    const end = buf.viewportY + buf.cursorY;   // last line with content (the cursor's)
+    let last = buf.length - 1;
+    while (last > end && !(buf.getLine(last)?.translateToString(true) ?? '')) last--;
+    const from = Math.max(0, last - max + 1);
+    const lines: string[] = [];
+    for (let y = from; y <= last; y++) lines.push(buf.getLine(y)?.translateToString(true) ?? '');
+    while (lines.length && !lines[0].trim()) lines.shift();
+    return { lines, cols: this.term.cols };
+  }
+
   dispose(): void {
     this.term.dispose();
   }

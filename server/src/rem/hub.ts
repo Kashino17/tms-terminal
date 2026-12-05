@@ -202,6 +202,7 @@ function realSession(send: (m: Out) => void, opts?: SessionOpts): SessionLike {
       board: remBoard,
       readRecap,
       screen: (sid) => globalManager.getScreen(sid).catch(() => null),
+      recent: (sid) => globalManager.getRecent(sid).catch(() => null),
       press: (sid, key) => globalManager.write(sid, key),
       paste: async (sid, text) => {
         const enter = text.endsWith('\r');

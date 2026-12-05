@@ -190,3 +190,16 @@ test('version: steigt mit jedem Byte, bleibt ohne neue Ausgabe gleich (Rem pollt
   assert.equal(m.version, v1);
   m.dispose();
 });
+
+test('recent(): neueste Zeilen samt Scrollback, bis zum Inhaltsende, mit Breite (Rems Paneel)', async () => {
+  const m = new SessionMirror(40, 10);
+  for (let i = 1; i <= 30; i++) m.feed(`Zeile ${i}\r\n`);
+  m.feed('$ ');
+  await m.flushed();
+  const all = m.recent(400);
+  assert.equal(all.cols, 40);
+  assert.equal(all.lines[0], 'Zeile 1', 'auch was längst aus dem Bild gescrollt ist');
+  assert.equal(all.lines.at(-1)?.trimEnd(), '$');
+  assert.deepEqual(m.recent(3).lines.map((l) => l.trimEnd()), ['Zeile 29', 'Zeile 30', '$']);
+  m.dispose();
+});

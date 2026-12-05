@@ -25,7 +25,7 @@ export interface RemCard {
 export type RemPanel =
   | { kind: 'overview' }
   | { kind: 'recap'; terminal: string; name: string; text: string }
-  | { kind: 'terminal'; terminal: string; name: string; lines: string[] }
+  | { kind: 'terminal'; terminal: string; name: string; lines: string[]; cols?: number }
   | { kind: 'learn'; word: string; meaning: string; lang: 'russian' }
   | { kind: 'close' };
 export interface RemUi { card?: RemCard; panel?: RemPanel; sources?: string[] }
@@ -40,6 +40,8 @@ export interface ToolCtx {
   userSaidYes: boolean;
   readRecap(sid: string): Promise<string>;
   screen(sid: string): Promise<ScreenView | null>;
+  /** The panel's text: recent lines with the scrollback (the model still reads the screen). */
+  recent?(sid: string): Promise<{ lines: string[]; cols: number } | null>;
   press(sid: string, key: string): boolean;
   paste(sid: string, text: string): Promise<boolean>;
   peerAction(device: string, a: PeerAction): void;
@@ -109,7 +111,9 @@ export async function runTool(call: ToolCall, ctx: ToolCtx): Promise<{ result: s
       const s = t.device === localDevice(ctx) ? await ctx.screen(t.id) : null;
       if (!s) return { result: 'Den Bildschirm sehe ich gerade nicht.' };
       const lines = s.rows.filter((r, i, a) => r.trim() || i < a.length - 1).slice(-30);
-      return { result: lines.join('\n'), ui: { panel: { kind: 'terminal', terminal: t.id, name: t.name, lines } } };
+      // He sees the whole recent conversation, at the terminal's width (06.12.: cut off, wrapped wrong).
+      const full = await ctx.recent?.(t.id).catch(() => null);
+      return { result: lines.join('\n'), ui: { panel: { kind: 'terminal', terminal: t.id, name: t.name, lines: full?.lines.length ? full.lines : lines, cols: full?.cols ?? s.cols } } };
     }
     case 'approve': {
       const t = target(); if (!t) return missing;

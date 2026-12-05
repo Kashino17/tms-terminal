@@ -629,6 +629,31 @@
     room.style.setProperty('--rl-panel-top', panelTopVal + 'px');
     if (panelKind && frameMode === 'close') setTimeout(() => fit('close'), 30);
   }
+  /** Font size so one terminal row fills the panel's width exactly (like the real terminal card). */
+  let termRatio = 0;
+  function fitTermPanel(toBottom) {
+    const el = q.pBody.querySelector('.rl-term.is-live');
+    if (!el) return;
+    const lines = [...el.querySelectorAll('.ln')];
+    const cols = Number(el.dataset.cols) || Math.max(20, ...lines.map((l) => l.textContent.length));
+    if (!termRatio) {
+      const c = document.createElement('canvas').getContext('2d');
+      c.font = '500 100px ui-monospace, "SF Mono", Menlo, monospace';
+      termRatio = c.measureText('0'.repeat(50)).width / 50 / 100;
+    }
+    const cs = getComputedStyle(el);
+    const avail = el.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) - 2;
+    const size = Math.max(6, Math.min(12.5, avail / (cols * termRatio)));
+    el.style.fontSize = size.toFixed(2) + 'px';
+    if (toBottom) {
+      // The body scrolls smoothly: a jump to the newest line must not animate (it restarted each frame).
+      q.pBody.style.scrollBehavior = 'auto';
+      q.pBody.scrollTop = q.pBody.scrollHeight;
+      q.pBody.style.scrollBehavior = '';
+    }
+  }
+  window.addEventListener('resize', () => fitTermPanel(false));
+
   function openPanel(kind, title, body, foot = '') {
     panelKind = kind;
     q.pTitle.innerHTML = title; q.pBody.innerHTML = body; q.pFoot.innerHTML = foot; q.pActs.innerHTML = foot; q.pBody.scrollTop = 0;
@@ -1155,7 +1180,19 @@
       if (p.kind === 'overview') return overview();
       const head = (name, extra = '') => `<span class="rl-card__letter" style="background:${colorOf(name)}">${esc(letterOf(name))}</span><span>${esc(name)}</span>${extra}`;
       if (p.kind === 'recap') openPanel('recap', head(p.name, '<small>Verlauf</small>'), `<div class="rl-recap"><div class="rl-recap__text">${esc(p.text || 'Kein Verlauf gefunden.')}</div></div>`, '');
-      else if (p.kind === 'terminal') openPanel('term', head(p.name), `<div class="rl-term">${(p.lines || []).map((l) => `<div class="ln">${esc(l) || '&nbsp;'}</div>`).join('')}</div>`, '');
+      else if (p.kind === 'terminal') {
+        // The terminal as it is: every line at its full width (scaled to fit, never re-wrapped),
+        // the recent history above, opened at the bottom (06.12.: cut off and wrapped wrong).
+        openPanel('term', head(p.name), `<div class="rl-term is-live" data-cols="${Number(p.cols) || 0}">${(p.lines || []).map((l) => `<div class="ln">${esc(l) || '&nbsp;'}</div>`).join('')}</div>`, '');
+        fitTermPanel(true);
+        // The panel still grows (animation) after opening: stay at the newest line meanwhile,
+        // unless he scrolls up himself.
+        const body = q.pBody, t0 = performance.now();
+        let touched = false;
+        body.addEventListener('touchstart', () => { touched = true; }, { once: true, passive: true });
+        const keep = () => { if (touched || panelKind !== 'term') return; fitTermPanel(true); if (performance.now() - t0 < 900) requestAnimationFrame(keep); };
+        requestAnimationFrame(keep);
+      }
       else if (p.kind === 'learn') {
         openPanel('learn', `<span class="rl-chip__fav" style="background:#ff8fc8">${ic('book', 2.4).replace('<svg', '<svg width="11" height="11"')}</span><span>Russisch mit Rem</span>`, `<div class="rl-learn"><div class="rl-flash"><div class="rl-flash__ru">${esc(p.word)}</div><div class="rl-flash__de">${esc(p.meaning)}</div></div></div>`, '');
         q.mode.hidden = false;
@@ -1292,6 +1329,14 @@
 
     /* ---- controls ---- */
     let muted = false;
+    // Mute holds for this visit only: back in the room she listens again (06.12.: muted to dictate in a
+    // terminal, the mute outlived three reopenings — "sie hört mich nicht mehr").
+    function unmute() {
+      if (!muted) return;
+      muted = false;
+      const m = $('[data-act="mute"]', room); if (m) { m.classList.remove('is-off'); m.innerHTML = ic('mic'); }
+      out('mic', { muted });
+    }
     room.addEventListener('click', (e) => {
       const b = e.target.closest('[data-act]'); if (!b) return;
       const a = b.dataset.act;
@@ -1309,6 +1354,7 @@
       avatarReady = initAvatar().then(() => { setTimeout(() => fit(panelKind && !isWide() ? 'close' : 'full', true), 30); face('smile'); gesture(3); hearts(4); }).catch((e) => { avatarReady = null; console.error('rem avatar', e); });
     }
     function liveOpen() {
+      unmute();
       open();
       // The avatar files come from React Native on demand (the page may not fetch).
       if (avatarReady === null && !avatarSource) { wantAvatar = true; out('needAvatar'); }
@@ -1325,7 +1371,7 @@
       panelKind = null; room.classList.remove('has-panel', 'has-cards'); q.sub.className = 'rl-sub';
     }
     fab.addEventListener('click', (e) => { e.stopImmediatePropagation(); liveOpen(); }, true);
-    bubble.addEventListener('click', (e) => { e.stopImmediatePropagation(); open(); out('open'); }, true);
+    bubble.addEventListener('click', (e) => { e.stopImmediatePropagation(); unmute(); open(); out('open'); }, true);
 
     window.RemRoom = {
       open: liveOpen,

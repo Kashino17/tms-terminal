@@ -327,6 +327,8 @@ body.rl-open .rl-fab, body.rl-bg .rl-fab { opacity: 0; pointer-events: none; tra
 /* Terminal-Blick */
 .rl-term { padding: 12px 14px 40px; background: var(--rl-term); min-height: 100%; font: 500 12.5px/1.65 ui-monospace, "SF Mono", Menlo, monospace; color: #d6d3e8; }
 .rl-term .ln { white-space: pre-wrap; word-break: break-word; border-radius: 6px; padding: 0 6px; margin: 0 -6px; transition: background .5s, box-shadow .5s; }
+.rl-term.is-live { line-height: 1.35; padding-bottom: 16px; }
+.rl-term.is-live .ln { white-space: pre; word-break: normal; overflow: hidden; padding: 0; margin: 0; border-radius: 0; }
 .rl-term .dim { color: #6f6b88; } .rl-term .ok { color: #6ee7a0; } .rl-term .warn { color: #fcd34d; } .rl-term .acc { color: #a5c8ff; } .rl-term .bold { color: #fff; font-weight: 700; }
 .rl-term .ln.is-mark { background: rgba(255, 179, 107, .13); box-shadow: inset 2px 0 0 var(--rl-speak); }
 .rl-term .box { border: 1px solid #3a3655; border-radius: 10px; padding: 8px 10px; margin: 6px 0; transition: border-color .5s, box-shadow .5s; }

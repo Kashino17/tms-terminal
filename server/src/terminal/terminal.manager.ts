@@ -105,6 +105,14 @@ export class TerminalManager {
     return mirror.screen();
   }
 
+  /** Die neuesten Zeilen samt Scrollback (Rems Paneel). */
+  async getRecent(sessionId: string, max = 400): Promise<{ lines: string[]; cols: number } | null> {
+    const mirror = this.mirrors.get(sessionId);
+    if (!mirror) return null;
+    await mirror.flushed();
+    return mirror.recent(max);
+  }
+
   /** Läuft in dieser Session gerade ein Vollbild-Programm? (false ohne Spiegel) */
   async isAltScreen(sessionId: string): Promise<boolean> {
     const mirror = this.mirrors.get(sessionId);

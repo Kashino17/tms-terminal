@@ -352,4 +352,45 @@ if (!PW) {
       assert.deepEqual(errors, []);
     } finally { await browser.close(); }
   });
+
+  // 06.12.: the panel showed only the last 30 rows, and rows wider than the panel broke into stray lines.
+  test('Terminal-Paneel: ganzer Verlauf, jede Zeile in voller Breite (skaliert, nie umgebrochen), unten geöffnet', async () => {
+    const { browser, page } = await boot();
+    try {
+      await tap(page, '.rl-fab');
+      const lines = Array.from({ length: 120 }, (_, i) => i === 0 ? 'ANFANG des Verlaufs' : `  - Zeile ${i}: bis sie fertig gesprochen hat. Erst dann geht er aus.`.padEnd(64, '.').slice(0, 64));
+      await page.evaluate((ls) => window.TMSBridge.remCall('panel', [{ kind: 'terminal', terminal: 's1', name: 'Rems room', lines: ls, cols: 64 }]), lines);
+      await page.waitForTimeout(400);
+      const r = await page.evaluate(() => {
+        const el = document.querySelector('.rl-term.is-live');
+        const body = el.closest('.rl-panel__body');
+        const lns = [...el.querySelectorAll('.ln')];
+        const h = lns.map((l) => l.getBoundingClientRect().height);
+        return { n: lns.length, wrapped: h.filter((x) => x > Math.min(...h) * 1.5).length, overflow: lns.filter((l) => l.scrollWidth > l.clientWidth + 1).length,
+          atBottom: body.scrollTop + body.clientHeight >= body.scrollHeight - 4, first: lns[0].textContent, font: getComputedStyle(el).fontSize };
+      });
+      assert.equal(r.n, 120);
+      assert.equal(r.first, 'ANFANG des Verlaufs');
+      assert.equal(r.wrapped, 0, 'keine Zeile bricht um');
+      assert.equal(r.overflow, 0, 'keine Zeile wird abgeschnitten: ' + r.font);
+      assert.ok(r.atBottom, 'öffnet beim Neuesten');
+    } finally { await browser.close(); }
+  });
+
+  // 06.12.: muted to dictate in a terminal, the mute outlived three reopenings — Rem "heard nothing".
+  test('Stumm gilt nur für einen Besuch: Raum minimieren und wieder öffnen hört wieder zu', async () => {
+    const { browser, page } = await boot();
+    try {
+      await tap(page, '.rl-fab');
+      await tap(page, '[data-act="mute"]');
+      assert.ok(await page.evaluate(() => document.querySelector('[data-act="mute"]').classList.contains('is-off')));
+      await tap(page, '[data-act="min"]');
+      await page.waitForTimeout(400);
+      await page.evaluate(() => { window.__msgs.length = 0; });
+      await tap(page, '.rl-bubble');
+      const r = await page.evaluate(() => ({ off: document.querySelector('[data-act="mute"]').classList.contains('is-off'), msgs: window.__msgs.map((m) => m.type + (m.type === 'rem:mic' ? ':' + m.payload.muted : '')) }));
+      assert.equal(r.off, false, 'Knopf zeigt wieder an');
+      assert.ok(r.msgs.indexOf('rem:mic:false') >= 0 && r.msgs.indexOf('rem:mic:false') < r.msgs.indexOf('rem:open'), JSON.stringify(r.msgs));
+    } finally { await browser.close(); }
+  });
 }

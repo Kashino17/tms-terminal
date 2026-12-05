@@ -423,6 +423,8 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
         }
         s.awaitConn = false;
         if (s.awaitTimer) { clearTimeout(s.awaitTimer); s.awaitTimer = null; }
+        // Mute holds for one visit (the page unmutes too): reopened, she hears him again.
+        s.muted = false;
         // Again from the bubble: listening resumes.
         if (s.open) { s.minimized = false; send('rem:open', { greet: false }); void syncMic(); return true; }
         s.open = true; s.minimized = false; s.bg = false;
