@@ -44,3 +44,47 @@ test('micWanted: Mikro offen, solange Rem zuhört — auch wenn ihr Kopf schläf
   assert.equal(micWanted({ ...base, open: false }), false);
   assert.equal(micWanted({ ...base, connected: false }), false);
 });
+
+// ── Android meldet den SPITZENwert jedes 100-ms-Fensters: Raumrauschen liegt
+// dort bei −45…−35 dB. Feste Schwellen hielten das für Sprache (Fold, 05.12.:
+// Aufnahme lief bis zur 45-s-Kappe). Die Schwellen lernen das Rauschen.
+
+/** Peaky room noise around `base` dB (±3), as the Android meter reports it. */
+function noise(base, ms) { const out = []; for (let i = 0; i < ms; i += 100) out.push([base + ((i / 100) % 3 === 0 ? 3 : (i / 100) % 3 === 1 ? -3 : 0), 100]); return out; }
+
+test('lautes Raumrauschen um −38 dB ist keine Äußerung', () => {
+  assert.deepEqual(run(createVad(), noise(-38, 6000)), []);
+});
+
+test('Sprache über lautem Rauschen: Start, und Ende nach der Pause', () => {
+  const ev = run(createVad(), [...noise(-38, 3000), [-16, 400], [-20, 400], [-14, 600], ...noise(-38, 1500)]);
+  assert.deepEqual(ev.map((e) => e[0]), ['speech-start', 'speech-end']);
+  assert.ok(ev[1][1] <= 3000 + 1400 + 1200, `Ende kurz nach der Pause (war ${ev[1][1]})`);
+});
+
+test('Fehlwerte −160 (erster Android-Messwert) verstellen das Rauschen nicht', () => {
+  const ev = run(createVad(), [[-160, 200], ...noise(-38, 2000), [-15, 600], ...noise(-38, 1500)]);
+  assert.deepEqual(ev.map((e) => e[0]), ['speech-start', 'speech-end']);
+});
+
+test('das gelernte Rauschen überlebt den Neustart der Aufnahme (reset)', () => {
+  const vad = createVad();
+  run(vad, noise(-38, 3000));
+  vad.reset();
+  assert.deepEqual(run(vad, noise(-38, 3000)), [], 'nach reset kein Fehlstart im selben Raum');
+});
+
+test('stats(): gelerntes Rauschen und Sprachpegel fürs Server-Protokoll', () => {
+  const vad = createVad();
+  run(vad, [...noise(-38, 3000), [-15, 800]]);
+  const st = vad.stats();
+  assert.ok(st.floor > -42 && st.floor < -34, `floor ${st.floor}`);
+  assert.ok(st.speech > -20, `speech ${st.speech}`);
+});
+
+test('micWanted: minimiert (Blase) hört Rem nicht zu — sonst blockiert ihr Mikro das Terminal-Diktat', async () => {
+  const { micWanted } = await import('../src/season2/rem/vad.core.mjs');
+  const base = { open: true, muted: false, playing: false, server: 'listen', connected: true };
+  assert.equal(micWanted({ ...base, minimized: true }), false);
+  assert.equal(micWanted({ ...base, minimized: false }), true);
+});

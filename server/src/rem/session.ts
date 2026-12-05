@@ -45,6 +45,8 @@ export interface RemDeps {
   memory: RemMemory;
   toolBase: Omit<ToolCtx, 'utterance' | 'userSaidYes' | 'confirm'>;
   now?: () => Date;
+  /** Server log (the user cannot see it; it is how a failure on the phone gets found). */
+  log?: (line: string) => void;
 }
 
 interface Turn {
@@ -146,7 +148,7 @@ export class RemSession {
 
   private startTurn(text: string, fromUser: boolean): void {
     const turn = this.newTurn();
-    void this.runTurn(turn, text, fromUser).catch(() => { /* reported inside */ });
+    void this.runTurn(turn, text, fromUser).catch((e) => this.log(`[rem] turn ${turn.id} crashed: ${(e as Error)?.message ?? e}`));
   }
 
   private async runTurn(turn: Turn, text: string, fromUser: boolean): Promise<void> {
@@ -154,7 +156,8 @@ export class RemSession {
     this.setState('think');
     const model = await this.deps.model();
     if (!live()) return;
-    if (!model) return this.sleep(turn);
+    if (!model) { this.log(`[rem] turn ${turn.id}: no model in LM Studio`); return this.sleep(turn); }
+    this.log(`[rem] turn ${turn.id} start (${fromUser ? `user, ${text.length} chars` : 'note'}, ${model})`);
 
     const user: ChatMsg = { role: 'user', content: text };
     const messages: ChatMsg[] = [
@@ -197,11 +200,14 @@ export class RemSession {
       }
     } catch (e) {
       if (!live()) return;
+      this.log(`[rem] turn ${turn.id} failed: ${(e as Error)?.message ?? e}`);
       if (e instanceof LlmOffline) return this.sleep(turn);
       this.deps.send({ type: 'rem:text', payload: { turn: turn.id, text: 'Da ist mir gerade etwas durcheinandergeraten.' } });
     }
     await this.finish(turn);
   }
+
+  private log(line: string): void { this.deps.log?.(line); }
 
   private sleep(turn: Turn): void {
     this.setState('sleep');
@@ -246,6 +252,7 @@ export class RemSession {
     if (urls.length) this.deps.send({ type: 'rem:sources', payload: { urls } });
     this.deps.send({ type: 'rem:speech', payload: { turn: turn.id, seq: turn.seq, text: '', lang: 'german', audio: '', ms: 0, envelope: [], last: true } });
     this.turn = null;
+    this.log(`[rem] turn ${turn.id} done (${turn.seq} pieces)`);
     this.setState('listen');
     const next = this.pendingEvents.shift();
     if (next && this.open_) this.announce(next.t);

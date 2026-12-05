@@ -33,6 +33,8 @@ interface HubDeps {
   setPeers(device: string, list: RemTerminal[]): void;
   /** Start loading the voice when a room opens (default: prewarmVoice). */
   prewarm?(): void;
+  /** Server log (default: logger.info). */
+  log?(line: string): void;
 }
 
 const SCREEN_POLL_MS = 1500;
@@ -99,6 +101,7 @@ function realSession(send: (m: Out) => void): SessionLike {
     voice: { ref: voice.ref, refText },
     board: remBoard,
     memory,
+    log: (l) => logger.info(l),
     toolBase: {
       board: remBoard,
       readRecap,
@@ -136,6 +139,12 @@ export function createRemConnection(send: (m: Out) => void, deps: HubDeps = DEFA
         case 'rem:stop': session?.stop(); break;
         case 'rem:played': if (typeof p.seq === 'number') session?.played(p.seq); break;
         case 'rem:confirm': if (typeof p.id === 'string') session?.confirm(p.id, p.ok === true); break;
+        case 'rem:vad': {
+          // The phone's microphone: why a recording ended and how loud the room was (the only window on the Fold's levels).
+          const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : '?');
+          (deps.log ?? ((l: string) => logger.info(l)))(`[rem] mic ${String(p.why ?? '?').slice(0, 10)} after ${n(p.ms)}ms — floor ${n(p.floor)} dB, voice ${n(p.speech)} dB, peak ${n(p.peak)} dB`);
+          break;
+        }
         case 'rem:peers':
           if (typeof p.device === 'string' && Array.isArray(p.terminals)) deps.setPeers(p.device.slice(0, 40), (p.terminals as RemTerminal[]).slice(0, 60));
           break;

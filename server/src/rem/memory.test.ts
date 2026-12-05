@@ -31,3 +31,11 @@ test('RemMemory: kaputte Datei → leeres Gedächtnis statt Absturz', () => {
   fs.writeFileSync(file, '{kaputt');
   assert.deepEqual(new RemMemory(file).load(), []);
 });
+
+test('RemMemory: speichert von selbst — das Gespräch übersteht einen Server-Neustart ohne save()', async () => {
+  const file = tmp();
+  const m = new RemMemory(file, 5);
+  m.add({ role: 'user', content: 'Merk dir das' }, { role: 'assistant', content: 'Gemerkt.' });
+  await new Promise((r) => setTimeout(r, 80));
+  assert.deepEqual(new RemMemory(file).load().map((x) => x.content), ['Merk dir das', 'Gemerkt.']);
+});

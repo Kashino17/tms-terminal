@@ -61,6 +61,8 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
 
   const s = useRef({
     open: false,
+    /** The room shows only its bubble: Rem still talks, but does not listen. */
+    minimized: false,
     muted: false,
     avatarSent: false,
     server: 'listen' as ServerState,
@@ -79,6 +81,8 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
     lastLevelAt: 0,
     recStartedAt: 0,
     speechAt: 0,
+    /** Loudest reading of this recording (diagnostics). */
+    peakDb: -160,
     pump: null as ReturnType<typeof setInterval> | null,
     vad: createVad(),
     micBusy: false,
@@ -110,14 +114,17 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
     }
   }, [s, send]);
 
-  const wantMic = useCallback(() => micWanted({ open: s.open, muted: s.muted, playing: s.playing, server: s.server, connected: !!connRef.current }), [s]);
+  const wantMic = useCallback(() => micWanted({ open: s.open, minimized: s.minimized, muted: s.muted, playing: s.playing, server: s.server, connected: !!connRef.current }), [s]);
 
   const onLevel = useCallback((db: number) => {
     const now = Date.now();
     const lvl = Math.max(0, Math.min(1, (db + 60) / 45));
     // The orb's bars: only real changes, at most ~7 per second (every call crosses the bridge).
     if (Math.abs(lvl - s.lastLevel) > 0.04 && now - s.lastLevelAt > 140) { s.lastLevel = lvl; s.lastLevelAt = now; remCall('level', lvl); }
+    if (db > s.peakDb) s.peakDb = db;
     const ev = s.vad.feed(db, now);
+    // Why a recording ended + what the room sounded like: the Mac's log is the only place the Fold's real levels show up.
+    const report = (why: string, ms: number) => send('rem:vad', { why, ms, peak: Math.round(s.peakDb), ...s.vad.stats() });
     if (ev === 'speech-start' && s.upload && !s.speechAt) {
       s.speechAt = now;
       s.upload.begin();
@@ -125,6 +132,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
       remCall('you', '…', false);
     } else if (ev === 'speech-end' || (s.speechAt && now - s.speechAt > MAX_UTTERANCE_MS)) {
       if (!s.speechAt) return;
+      report(ev === 'speech-end' ? 'pause' : 'cap', now - s.speechAt);
       s.speechAt = 0;
       // Until the server answers, Rem is thinking — the mic must not reopen and talk over it.
       s.server = 'think';
@@ -132,11 +140,13 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
       void stopRecording(true);
     } else if (!s.speechAt && now - s.recStartedAt > IDLE_RESTART_MS) {
       // Nothing said for a while: start over, so the next utterance does not carry a long silence.
+      report('idle', now - s.recStartedAt);
+      s.recStartedAt = now;   // reported once, even before the restart lands
       void stopRecording(false).then(() => { void syncMic(); });
     }
   // syncMic is defined below and stable
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [s, remCall, stopRecording]);
+  }, [s, remCall, send, stopRecording]);
 
   const startRecording = useCallback(async () => {
     const conn = connRef.current;
@@ -158,7 +168,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
       readBase64: (position, length) => FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64, position, length }),
       now: () => Date.now(),
     };
-    s.rec = recording; s.uri = uri; s.recStartedAt = Date.now(); s.speechAt = 0;
+    s.rec = recording; s.uri = uri; s.recStartedAt = Date.now(); s.speechAt = 0; s.peakDb = -160;
     // "rem-" makes the server hand the result to Rem instead of the dock.
     s.upload = new DictationUpload(`rem-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, 'adts', false, io);
   }, [s, remCall, onLevel]);
@@ -239,15 +249,16 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
         return true;
       case 'rem:open':
         if (!connRef.current) { remCall('setState', 'sleep'); remCall('text', -1, 'Der Mac ist gerade nicht verbunden.'); return true; }
-        if (s.open) { send('rem:open', { greet: false }); return true; }
-        s.open = true;
+        // Again from the bubble: listening resumes.
+        if (s.open) { s.minimized = false; send('rem:open', { greet: false }); void syncMic(); return true; }
+        s.open = true; s.minimized = false;
         activateKeepAwakeAsync(KEEP_AWAKE_TAG).catch(() => {});
         Audio.setAudioModeAsync({ playsInSilentModeIOS: true, staysActiveInBackground: true, shouldDuckAndroid: true }).catch(() => {});
         send('rem:open', { greet: true });
         void syncMic();
         return true;
       case 'rem:close':
-        s.open = false;
+        s.open = false; s.minimized = false;
         stopVoice();
         void stopRecording(false);
         deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
@@ -255,7 +266,9 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
         return true;
       case 'rem:minimize':
         // Teil 1: the room stays alive while the app is open; the page shows the bubble.
+        s.minimized = true;
         remCall('minimize');
+        void syncMic();   // frees the recorder for the terminal dictation
         return true;
       case 'rem:type':
         stopVoice();

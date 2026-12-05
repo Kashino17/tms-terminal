@@ -461,7 +461,9 @@ body.rl-open .rl-fab, body.rl-bg .rl-fab { opacity: 0; pointer-events: none; tra
   opacity: 0; transform: scale(.4); pointer-events: none; transition: opacity .4s, transform .5s var(--rl-spring);
 }
 .rl-bubble.is-on { opacity: 1; transform: none; pointer-events: auto; }
-.rl-bubble canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.rl-bubble canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+/* Moving the circle: follows the finger without lag. */
+.rl-fab.is-drag, .rl-bubble.is-drag { transition: none; transform: scale(1.08); }
 .rl-toast {
   position: fixed; z-index: 8000; left: 12px; right: 100px; bottom: calc(var(--rl-safe-bot) + 160px);
   padding: 10px 12px; border-radius: 16px; background: #16151f; border: 1px solid rgba(255, 179, 107, .3); color: #f4f1ff;

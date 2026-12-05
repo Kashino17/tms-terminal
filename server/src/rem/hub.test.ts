@@ -53,3 +53,11 @@ test('Raum auf → die Stimme wird schon geladen (erster Satz ohne Kaltstart)', 
   assert.equal(warmed, 1);
   c.dispose();
 });
+
+test('rem:vad: Messwerte des Handy-Mikros landen im Server-Protokoll', () => {
+  const { s } = stub();
+  const lines: string[] = [];
+  const c = createRemConnection(() => {}, { session: () => s, setPeers: () => {}, log: (l) => lines.push(l) });
+  assert.equal(c.handle({ type: 'rem:vad', payload: { why: 'pause', ms: 2300, peak: -12, floor: -41, speech: -18 } }), true);
+  assert.deepEqual(lines, ['[rem] mic pause after 2300ms — floor -41 dB, voice -18 dB, peak -12 dB']);
+});

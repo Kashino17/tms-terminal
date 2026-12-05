@@ -113,6 +113,62 @@
   fab.setAttribute('aria-label', 'Rem Live öffnen');
   document.body.append(bubble, toast, endcard, fab);
 
+  /* ---------- Rem-Kreis frei verschieben (Knopf + Blase teilen sich den Platz) ---------- */
+  // Stored as the circle's centre in fractions of the screen, so it survives folding/unfolding.
+  const POS_KEY = 'rem-circle-pos';
+  let circlePos = null;
+  try { const v = JSON.parse(localStorage.getItem(POS_KEY) || 'null'); if (v && Number.isFinite(v.fx) && Number.isFinite(v.fy)) circlePos = v; } catch (e) { /* no storage */ }
+  const DEFAULT_SIZE = { 'rl-fab': 58, 'rl-bubble': 78 };
+  function placeCircle(node, cx, cy) {
+    const w = node.offsetWidth || DEFAULT_SIZE[node.className.split(' ')[0]] || 64, m = 6;
+    const left = Math.max(m, Math.min(innerWidth - w - m, cx - w / 2));
+    const top = Math.max(m, Math.min(innerHeight - w - m, cy - w / 2));
+    Object.assign(node.style, { left: left + 'px', top: top + 'px', right: 'auto', bottom: 'auto' });
+    return { cx: left + w / 2, cy: top + w / 2 };
+  }
+  function applyCirclePos() {
+    if (!circlePos) return;
+    for (const n of [fab, bubble]) placeCircle(n, circlePos.fx * innerWidth, circlePos.fy * innerHeight);
+  }
+  function draggableCircle(node) {
+    let st = null, swallowClick = false;
+    node.style.touchAction = 'none';
+    node.addEventListener('pointerdown', (e) => {
+      if (e.button > 0) return;
+      const r = node.getBoundingClientRect();
+      st = { id: e.pointerId, x: e.clientX, y: e.clientY, cx: r.left + r.width / 2, cy: r.top + r.height / 2, moved: false };
+    }, true);
+    node.addEventListener('pointermove', (e) => {
+      if (!st || e.pointerId !== st.id) return;
+      const dx = e.clientX - st.x, dy = e.clientY - st.y;
+      if (!st.moved) {
+        if (Math.hypot(dx, dy) < 8) return;   // below this it is a tap
+        st.moved = true; node.classList.add('is-drag');
+        try { node.setPointerCapture(e.pointerId); } catch (err) { /* already gone */ }
+      }
+      placeCircle(node, st.cx + dx, st.cy + dy);
+    }, true);
+    const end = (e) => {
+      if (!st || e.pointerId !== st.id) return;
+      if (st.moved) {
+        node.classList.remove('is-drag');
+        const r = node.getBoundingClientRect();
+        circlePos = { fx: (r.left + r.width / 2) / innerWidth, fy: (r.top + r.height / 2) / innerHeight };
+        try { localStorage.setItem(POS_KEY, JSON.stringify(circlePos)); } catch (err) { /* no storage */ }
+        applyCirclePos();
+        swallowClick = true; setTimeout(() => { swallowClick = false; }, 400);
+      }
+      st = null;
+    };
+    node.addEventListener('pointerup', end, true);
+    node.addEventListener('pointercancel', end, true);
+    // Registered first: a drag never counts as a tap (the open handlers come later).
+    node.addEventListener('click', (e) => { if (swallowClick) { swallowClick = false; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+  }
+  draggableCircle(fab); draggableCircle(bubble);
+  applyCirclePos();
+  addEventListener('resize', applyCirclePos);
+
   const q = {
     cards: $('.rl-cards', room), stage: $('.rl-stage', room), ava: $('.rl-ava', room), canvas: $('canvas', room),
     think: $('.rl-think', room), thinkTxt: $('.rl-think__txt', room), mode: $('.rl-mode', room), hearts: $('.rl-hearts', room),
@@ -159,6 +215,8 @@
   async function initAvatar() {
     if (!window.PIXI || !PIXI.live2d) return;
     app = new PIXI.Application({ view: q.canvas, backgroundAlpha: 0, antialias: true, resolution: Math.min(window.devicePixelRatio || 1, 2), autoDensity: true, resizeTo: q.ava });
+    // Rem is never tapped through pixi: without this it swallows the finger in the bubble (no click on Android).
+    if (app.renderer.plugins && app.renderer.plugins.interaction) app.renderer.plugins.interaction.autoPreventDefault = false;
     model = await PIXI.live2d.Live2DModel.from(avatarSource || BASE + 'models/Mao/Mao.model3.json', { autoInteract: false });
     baseW = model.width; baseH = model.height;
     app.stage.addChild(model);
@@ -777,7 +835,7 @@
   }
   function minimize() {
     room.classList.remove('is-open'); document.body.classList.remove('rl-open'); document.body.classList.add('rl-bg');
-    bubble.appendChild(q.canvas); bubble.classList.add('is-on');
+    bubble.appendChild(q.canvas); bubble.classList.add('is-on'); applyCirclePos();
     if (app) { app.resizeTo = bubble; app.resize(); }
     setTimeout(() => fitBubble(), 30);
   }

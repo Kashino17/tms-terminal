@@ -6,14 +6,17 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import type { ChatMsg } from './llm';
+import { logger } from '../utils/logger';
 
 const KEEP = 40;
 
 export class RemMemory {
   private msgs: ChatMsg[];
+  private saveTimer: NodeJS.Timeout | null = null;
 
   // TMS_REM_HISTORY: test runs (scripts/rem-e2e.ts) keep their chat out of Rem's real memory.
-  constructor(private file = process.env.TMS_REM_HISTORY || path.join(os.homedir(), '.tms-terminal', 'rem', 'history.json')) {
+  // Every change reaches the disk saveDelayMs later (one write for a whole turn).
+  constructor(private file = process.env.TMS_REM_HISTORY || path.join(os.homedir(), '.tms-terminal', 'rem', 'history.json'), private saveDelayMs = 1000) {
     this.msgs = RemMemory.read(file);
   }
 
@@ -33,6 +36,13 @@ export class RemMemory {
       if ((x.role === 'user' || x.role === 'assistant') && !x.tool_calls?.length && x.content.trim()) this.msgs.push({ role: x.role, content: x.content });
     }
     if (this.msgs.length > KEEP) this.msgs = this.msgs.slice(-KEEP);
+    if (!this.saveTimer) {
+      this.saveTimer = setTimeout(() => {
+        this.saveTimer = null;
+        this.save().catch((e) => logger.warn(`[rem] memory not saved: ${(e as Error).message}`));
+      }, this.saveDelayMs);
+      this.saveTimer.unref?.();
+    }
   }
 
   async save(): Promise<void> {

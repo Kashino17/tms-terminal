@@ -145,3 +145,12 @@ test('open() bei schon offenem Raum (Blase → zurück) stört den laufenden Zug
   assert.ok(out.slice(before).some((m) => m.type === 'rem:terminals'), 'die Liste kommt trotzdem frisch');
   await done(out);
 });
+
+test('Fehler im Gespräch landet im Server-Protokoll (nicht still verschluckt)', async () => {
+  const lines: string[] = [];
+  const { s, out } = setup([new Error('kaputtes JSON vom Modell')], { log: (l) => lines.push(l) });
+  s.hear('Hallo');
+  await done(out);
+  assert.ok(lines.some((l) => l.includes('kaputtes JSON vom Modell')), lines.join('\n'));
+  assert.ok(lines.some((l) => /turn \d+ start/.test(l)), 'Beginn jeder Runde wird protokolliert');
+});
