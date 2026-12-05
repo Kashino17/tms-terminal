@@ -88,3 +88,19 @@ test('micWanted: minimiert (Blase) hört Rem nicht zu — sonst blockiert ihr Mi
   assert.equal(micWanted({ ...base, minimized: true }), false);
   assert.equal(micWanted({ ...base, minimized: false }), true);
 });
+
+// Echte Fold-Aufnahme vom 05.12. (Spitzenpegel je 100 ms aus der Server-Kopie):
+// lauter Raum, Android-Verstärkung hebt das Rauschen in Pausen auf ~−17 dB,
+// die Stimme liegt nur ~10 dB drüber. Der Nutzer sagte seinen Satz bei ~8 s,
+// bekam keine Antwort und wiederholte ihn bei ~15 s — die Aufnahme endete erst nach 17 s.
+test('echte Fold-Aufnahme: der erste Satz endet vor der Wiederholung', async () => {
+  const { readFileSync } = await import('node:fs');
+  const meter = JSON.parse(readFileSync(new URL('./fixtures/rem-fold-meter.json', import.meta.url), 'utf8'))['rem-mx9qscsoom3g84'];
+  const vad = createVad();
+  const ev = [];
+  meter.forEach((db, i) => { const e = vad.feed(db, i * 100); if (e) ev.push([e, i]); });
+  const starts = ev.filter((e) => e[0] === 'speech-start');
+  const firstEnd = ev.find((e) => e[0] === 'speech-end');
+  assert.ok(firstEnd && firstEnd[1] < 140, `erstes Ende vor der Wiederholung (bei ~15 s): ${JSON.stringify(ev)}`);
+  assert.ok(starts.length >= 2 && starts[0][1] >= 60, `zwei Äußerungen, keine vor ~7 s: ${JSON.stringify(ev)}`);
+});

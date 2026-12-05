@@ -21,6 +21,11 @@ const MAX_ROUNDS = 4;
 const CONFIRM_TIMEOUT_MS = 8000;
 /** Tools that only change what the room shows — their result tells the model nothing new. */
 const DISPLAY_TOOLS = new Set(['show', 'learn']);
+/** Tools that read before Rem can answer (another model round follows): she says so right away. */
+const LOOKUP_TOOLS = new Set(['recap', 'screen']);
+const LOOKUP_FILLERS = ['Moment, ich schau kurz rein.', 'Warte, ich schau mal nach.', 'Sekunde, ich guck rein.'];
+/** The model gave nothing to say (misheard words, empty answer): Rem never stays silent. */
+const NOTHING_HEARD = 'Hm, das hab ich nicht ganz verstanden. Sagst du es nochmal?';
 const YES_RE = /^\s*(ja|jap|jo|yes|klar|okay|ok|mach|drück|gerne|bitte ja)\b/i;
 
 export type RemState = 'listen' | 'think' | 'speak' | 'wait' | 'sleep';
@@ -189,6 +194,9 @@ export class RemSession {
         if (!live()) return;
         for (const s of ss.flush()) this.voice(turn, s);
         if (!calls.length) { if (said.trim()) this.deps.memory.add({ role: 'assistant', content: said }); break; }
+        this.log(`[rem] turn ${turn.id} tools: ${calls.map((c) => `${c.name}(${toolArg(c.args)})`).join(', ')}`);
+        // Looking something up costs a whole model round: say so now instead of leaving silence.
+        if (!turn.voiced && calls.some((c) => LOOKUP_TOOLS.has(c.name))) this.voice(turn, LOOKUP_FILLERS[turn.id % LOOKUP_FILLERS.length]);
         messages.push({ role: 'assistant', content: said, tool_calls: calls });
         for (const call of calls) {
           const r = await runTool(call, ctx);
@@ -200,6 +208,7 @@ export class RemSession {
         // Already answered and only put something on screen: another round would just say it again.
         if (said.trim() && calls.every((c) => DISPLAY_TOOLS.has(c.name))) { this.deps.memory.add({ role: 'assistant', content: said }); break; }
       }
+      if (fromUser && live() && !turn.voiced) { this.log(`[rem] turn ${turn.id}: nothing to say — asking back`); this.voice(turn, NOTHING_HEARD); }
     } catch (e) {
       if (!live()) return;
       this.log(`[rem] turn ${turn.id} failed: ${(e as Error)?.message ?? e}`);
@@ -299,4 +308,9 @@ export class RemSession {
       this.confirms.set(id, (ok) => { clearTimeout(timer); resolve(ok); });
     });
   }
+}
+
+/** A tool call's terminal (or first argument) for the log line. */
+function toolArg(args: string): string {
+  try { const a = JSON.parse(args || '{}') as Record<string, unknown>; return String(a.terminal ?? a.kind ?? Object.values(a)[0] ?? '').slice(0, 40); } catch { return '?'; }
 }

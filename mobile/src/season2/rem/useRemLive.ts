@@ -138,7 +138,8 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
       s.server = 'think';
       remCall('setState', 'think');
       void stopRecording(true);
-    } else if (!s.speechAt && now - s.recStartedAt > IDLE_RESTART_MS) {
+    } else if (!s.speechAt && s.recStartedAt && now - s.recStartedAt > IDLE_RESTART_MS) {
+      // (recStartedAt is 0 until createAsync returns — its status callback fires earlier: no idle restart then.)
       // Nothing said for a while: start over, so the next utterance does not carry a long silence.
       report('idle', now - s.recStartedAt);
       s.recStartedAt = now;   // reported once, even before the restart lands

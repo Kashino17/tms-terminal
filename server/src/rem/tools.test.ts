@@ -102,3 +102,11 @@ test('unbekanntes Terminal oder Werkzeug kommt als Text zurück, nie als Absturz
   assert.match((await runTool(call('recap', { terminal: 'gibtsnicht' }), c)).result, /finde/i);
   assert.match((await runTool({ id: 'x', name: 'zaubern', args: '{' }, c)).result, /unbekannt/i);
 });
+
+test('unbekannter Name: das Ergebnis nennt die echten Terminals (sonst erfindet das Modell „beendet“)', async () => {
+  const board = new TerminalBoard({ sessions: () => [{ id: 'd', processName: 'claude' }, { id: 'e', processName: 'zsh' }], title: (id) => (id === 'd' ? 'Improve LP' : 'Notizen'), device: 'Mac' });
+  const r = await runTool({ id: 'x', name: 'recap', args: JSON.stringify({ terminal: 'Wetter App' }) }, { board, readRecap: async () => '', screen: async () => null, press: () => true, paste: async () => true, peerAction: () => {}, utterance: '', userSaidYes: false, confirm: async () => false } as never);
+  assert.match(r.result, /Improve LP/);
+  assert.match(r.result, /Notizen/);
+  assert.match(r.result, /nicht beendet|läuft noch|nie.*beendet/i);
+});

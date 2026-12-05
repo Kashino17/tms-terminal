@@ -167,3 +167,26 @@ test('*pause* wird nicht vorgelesen: Untertitel ohne Sternchen, die Stimme bekom
   assert.equal(calls[0].leadMs ?? 0, 0, 'am Anfang der Antwort keine Pause (sie hat eben erst nachgedacht)');
   assert.equal(calls[1].leadMs, 600, JSON.stringify(calls));
 });
+
+// Fold 05.12.: auf ein verhörtes „Yeah, Schraube auf die Züge.“ kam gar nichts (0 Stücke) — der Nutzer wartete.
+test('Rem schweigt nie: ohne Antwort des Modells fragt sie nach', async () => {
+  const { s, out } = setup([[]]);
+  s.hear('Yeah, Schraube auf die Züge.');
+  await done(out);
+  const said = out.filter((m) => m.type === 'rem:speech').map((m) => (m.payload as { text: string }).text).join(' ');
+  assert.match(said, /nicht (ganz )?verstanden|nochmal/i);
+});
+
+test('Nachschauen dauert: sofort ein kurzer Satz, bevor die Antwort kommt', async () => {
+  const lines: string[] = [];
+  const { s, out } = setup([
+    [{ type: 'tools', calls: [{ id: 'c1', name: 'recap', args: '{"terminal":"Pinterest Scraper"}' }] }],
+    [{ type: 'text', delta: 'Der Scraper hat den Parser repariert.' }],
+  ], { log: (l) => lines.push(l) });
+  s.hear('Was macht der Pinterest Scraper?');
+  await done(out);
+  const said = out.filter((m) => m.type === 'rem:speech').map((m) => (m.payload as { text: string }).text).filter(Boolean);
+  assert.match(said[0], /Moment|schau/i, said.join(' | '));
+  assert.match(said[said.length - 1], /Parser repariert/);
+  assert.ok(lines.some((l) => l.includes('recap(Pinterest Scraper)')), lines.join('\n'));
+});

@@ -73,7 +73,15 @@ export async function runTool(call: ToolCall, ctx: ToolCtx): Promise<{ result: s
   try { args = JSON.parse(call.args || '{}'); } catch { /* treated as no arguments */ }
   const name = String(args.terminal ?? '');
   const target = (): RemTerminal | null => (name ? ctx.board.find(name) : null);
-  const missing = { result: `Ich finde kein Terminal „${name}“. Frag nach, welches gemeint ist.` };
+  // Never a dead end: the model gets the real names — without them it invented "that terminal has ended".
+  const missing = (() => {
+    const near = name ? ctx.board.closest(name) : [];
+    const all = ctx.board.list().map((t) => `${t.name} (${t.device})`).join(', ');
+    const never = 'Sag nie, ein Terminal sei beendet, solange es in der Liste steht.';
+    return near.length
+      ? { result: `Ich finde kein Terminal, das genau „${name}“ heißt. Gemeint ist wohl: ${near.map((t) => t.name).join(' oder ')}. Ist es eindeutig eins davon, ruf das Werkzeug gleich mit diesem Namen nochmal auf; sonst frag kurz nach. ${never}` }
+      : { result: `Ich finde kein Terminal „${name}“. Es gibt gerade: ${all || 'keine'}. Ist eines davon gemeint, ruf das Werkzeug mit seinem Namen nochmal auf; sonst frag nach. ${never}` };
+  })();
 
   switch (call.name) {
     case 'terminals': {

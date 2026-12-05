@@ -58,3 +58,20 @@ test('Peers: Terminals anderer Geräte erscheinen mit ihrem Gerät und ersetzen 
   b.setPeers('Windows', [t7]);
   assert.deepEqual(b.list().map((t) => [t.id, t.device]), [['w1', 'Windows']]);
 });
+
+// Fold 05.12.: „Improved LP“ und „Improve, LP“ fanden „Improve LP“ nicht — Rem behauptete dann, es sei beendet.
+test('find: verhörte Namen (Satzzeichen, ein Buchstabe daneben) treffen trotzdem', () => {
+  const b = board({ a: 'Pinterest Scraper', b: 'Game Build', c: 'Game Server', d: 'Improve LP' });
+  assert.equal(b.find('Improved LP')?.id, 'd');
+  assert.equal(b.find('Improve, LP')?.id, 'd');
+  assert.equal(b.find('improve-lp')?.id, 'd');
+  assert.equal(b.find('Pinterest Scrapper')?.id, 'a');
+  assert.equal(b.find('Game Bild')?.id, 'b');
+  assert.equal(b.find('Game'), null, 'zwei Kandidaten gleich gut: nicht raten');
+  assert.equal(b.find('Wetter App'), null, 'nichts Ähnliches');
+});
+
+test('closest: Kandidaten für eine Rückfrage, die ähnlichsten zuerst', () => {
+  const b = board({ a: 'Pinterest Scraper', b: 'Game Build', c: 'Game Server' });
+  assert.deepEqual(b.closest('Game').map((t) => t.name).sort(), ['Game Build', 'Game Server']);
+});

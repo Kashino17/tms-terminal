@@ -60,17 +60,39 @@ export class TerminalBoard {
     return [...local, ...[...this.peers.values()].flat()];
   }
 
-  /** Exact id, else name ignoring case, else a part of exactly one name. */
+  /**
+   * The terminal the user means. Names come through speech recognition, so
+   * they arrive misheard ("Improved LP", "Improve, LP" for "Improve LP"):
+   * exact id, else the same letters ignoring case/spaces/punctuation, else a
+   * part of exactly one name, else the one clearly closest name. Two equally
+   * good candidates: null (ask instead of guessing).
+   */
   find(nameOrId: string): RemTerminal | null {
     const all = this.list();
-    const q = nameOrId.trim().toLowerCase();
+    const q = normName(nameOrId);
     if (!q) return null;
-    const byId = all.find((t) => t.id === nameOrId);
+    const byId = all.find((t) => t.id === nameOrId.trim());
     if (byId) return byId;
-    const exact = all.filter((t) => t.name.toLowerCase() === q);
+    const exact = all.filter((t) => normName(t.name) === q);
     if (exact.length === 1) return exact[0];
-    const part = all.filter((t) => t.name.toLowerCase().includes(q));
-    return part.length === 1 ? part[0] : null;
+    const part = all.filter((t) => { const n = normName(t.name); return n.includes(q) || (n.length >= 3 && q.includes(n)); });
+    if (part.length === 1) return part[0];
+    if (part.length > 1) return null;
+    const ranked = all.map((t) => ({ t, s: likeness(q, normName(t.name)) })).sort((a, b) => b.s - a.s);
+    if (ranked[0] && ranked[0].s >= 0.72 && ranked[0].s - (ranked[1]?.s ?? 0) >= 0.08) return ranked[0].t;
+    return null;
+  }
+
+  /** Up to three names that might be meant (for asking back), most alike first. */
+  closest(nameOrId: string): RemTerminal[] {
+    const q = normName(nameOrId);
+    if (!q) return [];
+    return this.list()
+      .map((t) => { const n = normName(t.name); return { t, s: n.includes(q) || (n.length >= 3 && q.includes(n)) ? 0.6 + 0.4 * Math.min(n.length, q.length) / Math.max(n.length, q.length) : likeness(q, n) }; })
+      .filter((x) => x.s >= 0.45)
+      .sort((a, b) => b.s - a.s)
+      .slice(0, 3)
+      .map((x) => x.t);
   }
 
   onChange(fn: (t: RemTerminal, prev: RemTermState) => void): () => void {
@@ -105,4 +127,21 @@ export class TerminalBoard {
   private emit(t: RemTerminal, prev: RemTermState): void {
     for (const fn of this.listeners) { try { fn(t, prev); } catch { /* a listener must not break the board */ } }
   }
+}
+
+/** Letters and digits only, lower case, accents folded: "Improve, LP" → "improvelp". */
+function normName(s: string): string {
+  return s.toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+}
+
+/** 1 = same, 0 = nothing alike (edit distance relative to the longer name). */
+function likeness(a: string, b: string): number {
+  if (!a || !b) return 0;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return 1 - prev[b.length] / Math.max(a.length, b.length);
 }
