@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Rem Live: das Satzende wird jetzt auch in lauten Raeumen erkannt (gelernt aus echten Fold-Aufnahmen). Ausserdem serverseitig (Mac-Update noetig): Rem findet verhoerte Terminalnamen (Improved LP -> Improve LP), schweigt nie mehr, sagt sofort Moment, ich schau kurz rein, wenn sie nachschaut." \
+            --notes "Rem hoert zu wie ChatGPT: deine Worte erscheinen live, waehrend du sprichst. Der Mac erkennt jetzt selbst, wann du fertig bist (auch in lauten Raeumen, fremde Stimmen und Rauschen werden verworfen). Neu: den grossen Kreis im Raum gedrueckt halten = sprechen, loslassen = senden. Rem meldet fertige Terminals von sich aus mit kurzer Zusammenfassung und fuehrt ein Ja auf ihr Angebot sofort aus. Mac-Update noetig (tms-terminal update)." \
             --latest
