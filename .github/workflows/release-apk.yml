@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Rem hoert zu wie ChatGPT: deine Worte erscheinen live, waehrend du sprichst. Der Mac erkennt jetzt selbst, wann du fertig bist (auch in lauten Raeumen, fremde Stimmen und Rauschen werden verworfen). Neu: den grossen Kreis im Raum gedrueckt halten = sprechen, loslassen = senden. Rem meldet fertige Terminals von sich aus mit kurzer Zusammenfassung und fuehrt ein Ja auf ihr Angebot sofort aus. Mac-Update noetig (tms-terminal update)." \
+            --notes "Rem-Kreis halten = mit Rem sprechen, ohne den Raum zu oeffnen: eine Sprechblase neben dem Kreis zeigt deine Worte live und Rems Antwort, woertliches Senden mit 3-s-Leiste und X zum Stoppen. Tippen oeffnet weiter den Raum, Ziehen verschiebt. Braucht das Mac-Update (tms-terminal update)." \
             --latest
