@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Update-Suche: Antwortet die GitHub-API nicht (Limit von 60 Abfragen pro Stunde, im Mobilfunk teilen sich viele Handys eine Adresse), sucht die App ueber die Release-Seite weiter. Schlaegt alles fehl, steht da \"Update-Pruefung fehlgeschlagen\" statt faelschlich \"neuester Stand\". Enthaelt alles aus v1.167.0 (Rem ins Wort fallen)." \
+            --notes "Rem-Fixes: Die Rem-Blase ausserhalb der App verschwindet nicht mehr beim Erscheinen oder Antippen (ihre eigenen Fenster galten als TMS im Vordergrund). Rem haelt den Mac bei langsamem Netz nicht mehr faelschlich fuer getrennt und hoert nach einem Verbindungs-Aussetzer wieder zu. Startet das Echo-Mikrofon nicht, nimmt sie das normale. Loslassen ohne Aufnahme zeigt einen Hinweis statt ewig zu warten. Braucht das Mac-Update (tms-terminal update)." \
             --latest
