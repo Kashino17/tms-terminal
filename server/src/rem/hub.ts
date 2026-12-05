@@ -1,7 +1,8 @@
 /**
  * Rem Live on the server: one terminal board for everyone, one RemSession per
  * app connection, and the glue to the rest of the server (terminals, screens,
- * the reader, the voice, the dictation of the room's microphone).
+ * the reader, the voice, and the ears: the room's microphone streams into a
+ * RemListener per connection, which hands finished utterances to the session).
  */
 import * as fs from 'node:fs';
 import { globalManager } from '../terminal/terminal.manager';
@@ -15,6 +16,12 @@ import { pickModel, streamChat } from './llm';
 import { RemMemory } from './memory';
 import { RemSession, type RemOut } from './session';
 import { TerminalBoard, type RemTerminal } from './terminals';
+import { RemListener } from './listener';
+import { VadSidecar, vadAvailable } from './vad';
+import { AdtsPcm } from '../audio/adts-pcm';
+import { decodeToFloat32 } from '../audio/ffmpeg-decode';
+import { encodeWav } from '../audio/dictation.segment';
+import { transcribe as whisperTranscribe } from '../audio/whisper-sidecar';
 
 export interface SessionLike {
   open(greet?: boolean): void;
@@ -28,8 +35,15 @@ export interface SessionLike {
 }
 
 type Out = RemOut | { type: 'rem:peer_action'; payload: { device: string; sessionId: string; action: string; data?: string } };
+export interface SessionOpts {
+  /** False while a foreground room is open and this is the floating bubble: one voice announces. */
+  announce(): boolean;
+}
+export interface ListenerLike { handle(msg: { type?: unknown; payload?: unknown }): boolean; dispose(): void }
 interface HubDeps {
-  session(send: (m: Out) => void): SessionLike;
+  session(send: (m: Out) => void, opts?: SessionOpts): SessionLike;
+  /** The ears of one connection (default: a RemListener on Silero + Whisper). */
+  listener?(send: (m: Out) => void, heard: (text: string) => void): ListenerLike;
   setPeers(device: string, list: RemTerminal[]): void;
   /** Start loading the voice when a room opens (default: prewarmVoice). */
   prewarm?(): void;
@@ -51,7 +65,9 @@ globalManager.onActivity((sid, a) => remBoard.noteActivity(sid, a));
 for (const [sid, a] of Object.entries(globalManager.getActivities())) remBoard.noteActivity(sid, a);
 
 const memory = new RemMemory();
-const openRooms = new Set<SessionLike>();
+/** Open rooms → true for the floating bubble (background), false for the app's room. */
+const openRooms = new Map<SessionLike, boolean>();
+const foregroundOpen = () => [...openRooms.values()].some((bg) => !bg);
 let pollTimer: NodeJS.Timeout | null = null;
 
 /**
@@ -89,7 +105,31 @@ async function readRecap(sid: string): Promise<string> {
   return `${r.cli ?? 'KI'}${r.open ? ' arbeitet noch' : ''}.\n\n${rounds.join('\n\n')}${files.length ? `\n\nGeänderte Dateien: ${files.join(', ')}` : ''}`;
 }
 
-function realSession(send: (m: Out) => void): SessionLike {
+/** The dictionary lives with the dictation (ws.handler); it hands it over at start-up. */
+let dictionary: { prompt(): string; fix(t: string): string } = { prompt: () => '', fix: (t) => t };
+export function setRemDictionary(d: typeof dictionary): void { dictionary = d; }
+
+/** One Silero process for every connection (started on first use). */
+let vad: VadSidecar | null | undefined;
+function sharedVad(): VadSidecar | null {
+  if (vad === undefined) vad = vadAvailable() ? new VadSidecar({ log: (m) => logger.warn(m) }) : null;
+  return vad;
+}
+
+function realListener(send: (m: Out) => void, heard: (text: string) => void): ListenerLike {
+  return new RemListener({
+    openPcm: () => new AdtsPcm((bytes) => decodeToFloat32(bytes, 'adts')),
+    vad: sharedVad(),
+    transcribe: (samples) => whisperTranscribe(encodeWav(samples, 16000).toString('base64'), { prompt: dictionary.prompt() }),
+    fix: (t) => dictionary.fix(t),
+    send: (m) => send(m as unknown as Out),
+    heard,
+    log: (l) => logger.info(l),
+    now: () => Date.now(),
+  });
+}
+
+function realSession(send: (m: Out) => void, opts?: SessionOpts): SessionLike {
   const voice = remVoicePaths();
   let refText = '';
   try { refText = fs.readFileSync(voice.refText, 'utf8').trim(); } catch { /* voice files missing: synth fails, subtitles remain */ }
@@ -101,6 +141,7 @@ function realSession(send: (m: Out) => void): SessionLike {
     voice: { ref: voice.ref, refText },
     board: remBoard,
     memory,
+    announce: opts?.announce,
     log: (l) => logger.info(l),
     toolBase: {
       board: remBoard,
@@ -120,20 +161,35 @@ function realSession(send: (m: Out) => void): SessionLike {
   });
 }
 
-const DEFAULT_DEPS: HubDeps = { session: realSession, setPeers: (d, l) => remBoard.setPeers(d, l), prewarm: prewarmVoice };
+const DEFAULT_DEPS: HubDeps = { session: realSession, listener: realListener, setPeers: (d, l) => remBoard.setPeers(d, l), prewarm: prewarmVoice };
 
 /** Per app connection. `handle` returns false for messages that are not Rem's. */
 export function createRemConnection(send: (m: Out) => void, deps: HubDeps = DEFAULT_DEPS) {
   let session: SessionLike | null = null;
-  const get = (): SessionLike => (session ??= deps.session(send));
+  /** This connection is the floating bubble outside the app (rem:open background). */
+  let background = false;
+  const get = (): SessionLike => (session ??= deps.session(send, { announce: () => !background || !foregroundOpen() }));
   const closeRoom = () => { if (session) { session.close(); openRooms.delete(session); roomsChanged(); } };
+  const log = deps.log ?? ((l: string) => logger.info(l));
+  let ears: ListenerLike | null = null;
+  const listener = (): ListenerLike | null => {
+    if (!ears && deps.listener) ears = deps.listener(send, (text) => {
+      if (!session?.isOpen) return;
+      log(`[rem] heard ${text.length} chars`);
+      session.hear(text);
+    });
+    return ears;
+  };
 
   return {
     handle(msg: { type?: unknown; payload?: unknown }): boolean {
-      if (typeof msg.type !== 'string' || !msg.type.startsWith('rem:')) return false;
+      if (typeof msg.type !== 'string') return false;
+      // The microphone ("rem-…" uploads, hold released) goes to the ears first.
+      if ((msg.type.startsWith('dictation:') || msg.type === 'rem:ptt_end') && listener()?.handle(msg)) return true;
+      if (!msg.type.startsWith('rem:')) return false;
       const p = (msg.payload ?? {}) as Record<string, unknown>;
       switch (msg.type) {
-        case 'rem:open': { deps.prewarm?.(); const s = get(); s.open(p.greet === true); openRooms.add(s); roomsChanged(); break; }
+        case 'rem:open': { deps.prewarm?.(); background = p.background === true; const s = get(); s.open(p.greet === true); openRooms.set(s, background); roomsChanged(); break; }
         case 'rem:close': closeRoom(); break;
         case 'rem:type': if (typeof p.text === 'string') get().hear(p.text.slice(0, 4000)); break;
         case 'rem:stop': session?.stop(); break;
@@ -142,7 +198,7 @@ export function createRemConnection(send: (m: Out) => void, deps: HubDeps = DEFA
         case 'rem:vad': {
           // The phone's microphone: why a recording ended and how loud the room was (the only window on the Fold's levels).
           const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.round(v) : '?');
-          (deps.log ?? ((l: string) => logger.info(l)))(`[rem] mic ${String(p.why ?? '?').slice(0, 10)} after ${n(p.ms)}ms — floor ${n(p.floor)} dB, voice ${n(p.speech)} dB, peak ${n(p.peak)} dB`);
+          log(`[rem] mic ${String(p.why ?? '?').slice(0, 10)} after ${n(p.ms)}ms — floor ${n(p.floor)} dB, voice ${n(p.speech)} dB, peak ${n(p.peak)} dB`);
           break;
         }
         case 'rem:peers':
@@ -152,14 +208,8 @@ export function createRemConnection(send: (m: Out) => void, deps: HubDeps = DEFA
       }
       return true;
     },
-    /** Every dictation event of this connection passes here; the room's microphone uses ids "rem-…". */
-    dictation(ev: { type: string; payload: Record<string, unknown> }): void {
-      if (ev.type !== 'dictation:result' || !session?.isOpen) return;
-      const id = String(ev.payload.id ?? '');
-      const text = String(ev.payload.text ?? '');
-      if (id.startsWith('rem-') && text.trim()) { logger.info(`[rem] heard ${text.length} chars`); session.hear(text); }
-    },
     dispose(): void {
+      ears?.dispose(); ears = null;
       if (!session) return;
       openRooms.delete(session); roomsChanged();
       session.dispose(); session = null;

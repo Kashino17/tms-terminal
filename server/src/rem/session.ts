@@ -52,6 +52,8 @@ export interface RemDeps {
   now?: () => Date;
   /** Server log (the user cannot see it; it is how a failure on the phone gets found). */
   log?: (line: string) => void;
+  /** False: another room announces (the bubble stays quiet while the app's room is open). */
+  announce?: () => boolean;
 }
 
 interface Turn {
@@ -187,6 +189,7 @@ export class RemSession {
     if (!this.open_) return;
     this.sendTerminals();
     if (!['done', 'waiting', 'asking'].includes(t.state)) return;
+    if (this.deps.announce && !this.deps.announce()) return;
     if (t.state === 'done' && prev !== 'working') return;
     if (this.turn) { this.pendingEvents.push({ t, prev }); return; }
     this.announce(t);

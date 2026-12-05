@@ -28,13 +28,69 @@ test('rem:* Nachrichten gehen an die Sitzung, andere nicht', () => {
   assert.deepEqual(peers, ['Windows:1']);
 });
 
-test('Diktat-Ergebnis mit rem-Kennung erreicht Rem, normales Diktat nicht', () => {
+/** A listener stand-in: claims what the real one claims, lets the test play "heard". */
+function fakeListener() {
+  const got: string[] = [];
+  let heard: (t: string) => void = () => {};
+  return {
+    got,
+    hear: (t: string) => heard(t),
+    listener: (_send: unknown, h: (t: string) => void) => {
+      heard = h;
+      return {
+        handle: (m: { type?: unknown; payload?: unknown }) => {
+          const id = String((m.payload as { id?: unknown } | undefined)?.id ?? '');
+          const mine = (String(m.type).startsWith('dictation:') && id.startsWith('rem-')) || m.type === 'rem:ptt_end';
+          if (mine) got.push(String(m.type));
+          return mine;
+        },
+        dispose: () => got.push('dispose'),
+      };
+    },
+  };
+}
+
+test('rem-Diktat geht an den Zuhörer, normales Diktat nicht', () => {
+  const { s } = stub();
+  const f = fakeListener();
+  const c = createRemConnection(() => {}, { session: () => s, setPeers: () => {}, listener: f.listener });
+  assert.equal(c.handle({ type: 'dictation:start', payload: { id: 'rem-a1', format: 'adts' } }), true);
+  assert.equal(c.handle({ type: 'dictation:start', payload: { id: 'd-7', format: 'adts' } }), false);
+  assert.deepEqual(f.got, ['dictation:start']);
+});
+
+test('rem:ptt_end erreicht den Zuhörer', () => {
+  const { s } = stub();
+  const f = fakeListener();
+  const c = createRemConnection(() => {}, { session: () => s, setPeers: () => {}, listener: f.listener });
+  assert.equal(c.handle({ type: 'rem:ptt_end', payload: { id: 'rem-a1' } }), true);
+  assert.deepEqual(f.got, ['rem:ptt_end']);
+});
+
+test('Gehörtes erreicht die Sitzung nur bei offenem Raum', () => {
   const { s, calls } = stub();
-  const c = createRemConnection(() => {}, { session: () => s, setPeers: () => {} });
+  const f = fakeListener();
+  const c = createRemConnection(() => {}, { session: () => s, setPeers: () => {}, listener: f.listener });
+  c.handle({ type: 'dictation:start', payload: { id: 'rem-a1' } });
+  f.hear('zu früh');
   c.handle({ type: 'rem:open', payload: {} });
-  c.dictation({ type: 'dictation:result', payload: { id: 'rem-a1', text: 'Was machen meine Terminals?' } });
-  c.dictation({ type: 'dictation:result', payload: { id: 'd-7', text: 'ins Terminal' } });
+  f.hear('Was machen meine Terminals?');
   assert.deepEqual(calls, ['open false', 'hear Was machen meine Terminals?']);
+  c.dispose();
+});
+
+test('second connection does not double announcements', () => {
+  const opts: Array<{ announce(): boolean }> = [];
+  const mk = () => createRemConnection(() => {}, { session: (_send, o) => { opts.push(o!); return stub().s; }, setPeers: () => {}, listener: fakeListener().listener });
+  const room = mk(), bubble = mk();
+  room.handle({ type: 'rem:open', payload: {} });
+  bubble.handle({ type: 'rem:open', payload: { background: true } });
+  const [roomO, bubbleO] = opts;
+  assert.equal(roomO.announce(), true, 'der Raum meldet');
+  assert.equal(bubbleO.announce(), false, 'die Blase schweigt, solange ein Raum offen ist');
+  room.handle({ type: 'rem:close' });
+  assert.equal(bubbleO.announce(), true, 'Raum zu → die Blase meldet');
+  room.dispose(); bubble.dispose();
 });
 
 test('Verbindung weg → Sitzung wird aufgeräumt', () => {

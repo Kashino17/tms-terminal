@@ -36,7 +36,7 @@ import { synthesize, voiceAvailable } from '../voice/engine';
 import { browserBridge } from '../browserbridge/browserbridge.manager';
 import { asPaste } from '../terminal/paste.policy';
 import { titleStore } from '../terminal/titles';
-import { createRemConnection } from '../rem/hub';
+import { createRemConnection, setRemDictionary } from '../rem/hub';
 import { cleanTitle } from '../terminal/titles.store';
 import { clipboardHub } from '../clipboard';
 import {
@@ -135,6 +135,7 @@ function send(ws: WebSocket, msg: ServerMessage): void {
 // a reconnecting app resumes its dictation instead of losing it.
 /** Terms and mishearings of the dictation (the user edits them in the app). */
 export const dictionary = new DictionaryStore(path.join(os.homedir(), '.tms-terminal', 'dictionary.json'), undefined, (m) => logger.warn(m));
+setRemDictionary(dictionary);
 /** Stop -> text timings of the last 50 dictations (numbers only). */
 export const dictationStats = new DictationStatsStore(path.join(os.homedir(), '.tms-terminal', 'dictation-stats.json'));
 /** Diagnostics: the last 30 dictations (audio + pieces + text) to replay recognition errors offline. Owner-only, max 3 days. */
@@ -1010,7 +1011,7 @@ export function handleConnection(ws: WebSocket, ip: string): void {
     }
 
     if (rem.handle(msg)) return;
-    if (handleDictationMessage(dictations, msg, (m) => { rem.dictation(m as { type: string; payload: Record<string, unknown> }); send(ws, m as ServerMessage); })) return;
+    if (handleDictationMessage(dictations, msg, (m) => send(ws, m as ServerMessage))) return;
     // The dictionary of this machine: answered to the asker, changes go to every connected app.
     if (handleDictionaryMessage(dictionary, dictationStats, msg, (m) => send(ws, m as ServerMessage),
       (m) => { for (const sock of liveSockets) send(sock, m as ServerMessage); })) return;
