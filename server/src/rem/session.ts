@@ -103,6 +103,8 @@ interface Turn {
 /** He talked over her a moment ago: she takes it up like a person, briefly. */
 const CUT_NOTE_MS = 20_000;
 const CUT_NOTE = '(Er ist dir eben ins Wort gefallen – völlig okay. Geh kurz und locker darauf ein („Ja, klar –“, „Okay, sag –“) und antworte dann auf das, was er jetzt sagt.)';
+/** A sentence judged "not for her" still joins what he says within this time (it may have been for her). */
+const SILENT_CARRY_MS = 30_000;
 /** He goes on speaking before she answers: within this time his words join the sentence. */
 const MERGE_MS = 15_000;
 /** No sound of hers this long after his sentence: a short thinking sound fills the gap. */
@@ -224,9 +226,10 @@ export class RemSession {
     // He went on talking while she was still thinking (the mic stays on now): one sentence,
     // answered as a whole — not two answers, and not the first half's answer.
     const cur = this.turn;
-    const open = cur?.heard && !cur.voiced && !cur.acted ? { heard: cur.heard, at: cur.heardAt ?? now, stored: !!cur.userStored } : this.carry;
+    const open: { heard: string; at: number; stored: boolean; ttl?: number } | null =
+      cur?.heard && !cur.voiced && !cur.acted ? { heard: cur.heard, at: cur.heardAt ?? now, stored: !!cur.userStored } : this.carry;
     this.carry = null;
-    if (opts.voice && open && now - open.at < MERGE_MS) {
+    if (opts.voice && open && now - open.at < (open.ttl ?? MERGE_MS)) {
       t = `${open.heard} ${t}`;
       if (open.stored) this.deps.memory.dropLast('user');
       this.log(`[rem] he went on — merged (${t.length} chars)`);
@@ -429,6 +432,8 @@ export class RemSession {
       if (other) {
         this.log(`[rem] turn ${turn.id}: not meant for her (${text.length} chars) — silent`);
         turn.silent = true;
+        // Judged wrong (06.12.: two of his sentences to her were lost): if he goes on, it joins.
+        this.carry = { heard: text, at: this.nowMs(), stored: false, ttl: SILENT_CARRY_MS };
         return this.finish(turn);
       }
     }
@@ -497,6 +502,7 @@ export class RemSession {
             // Not meant for her: no answer, and the sentence leaves her memory again.
             this.log(`[rem] turn ${turn.id}: not meant for her — silent`);
             this.deps.memory.dropLast('user');
+            if (turn.heard) this.carry = { heard: turn.heard, at: this.nowMs(), stored: false, ttl: SILENT_CARRY_MS };
             break;
           }
           if (said.trim()) this.remember(turn, said);
@@ -551,7 +557,7 @@ export class RemSession {
 
   /** Queue one sentence for the voice. */
   /** His sentence of a turn he cut during her thinking sound (merged with what he says next). */
-  private carry: { heard: string; at: number; stored: boolean } | null = null;
+  private carry: { heard: string; at: number; stored: boolean; ttl?: number } | null = null;
   /** When he last talked over her answer (the next answer may take that up: "Ja, klar …"). */
   private cutAt = 0;
 

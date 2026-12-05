@@ -42,9 +42,9 @@ function wireMessages(messages: ChatMsg[]): unknown[] {
     : m.tool_call_id ? { role: m.role, content: m.content, tool_call_id: m.tool_call_id } : { role: m.role, content: m.content });
 }
 
-const OTHER_SYS = `Kadir redet per Sprache mit Rem, seiner Assistentin. Rem wohnt in Sankt Petersburg und kümmert sich um seine Terminals (Programme, an denen KIs für ihn arbeiten). Sein Handy-Mikrofon hört alles im Raum mit.
+const OTHER_SYS = `Kadir redet per Sprache mit Rem. Rem ist seine Assistentin UND seine Vertraute/Freundin aus Sankt Petersburg: Sie kümmert sich um seine Terminals (Programme, an denen KIs für ihn arbeiten), und die beiden reden auch privat – Alltag, Gefühle, Flirten, Intimes und Sexuelles, Rollenspiel, Russisch üben. Sein Handy-Mikrofon hört alles im Raum mit.
 Frage: Redet Kadir mit dem letzten Satz eindeutig mit jemand ANDEREM als Rem – mit Menschen bei ihm im Raum, am Telefon, oder ist es ein fremdes Gespräch / Fernsehen?
-Fragen, Bitten und Kommentare, die an Rem gehen könnten – auch über Arbeit, Kosten, Terminals, ihr Leben, kurze Reaktionen wie „okay“ – zählen NICHT als jemand anderes.
+Alles, was zu seinem Gespräch mit Rem passen kann, zählt NICHT als jemand anderes: Fragen, Bitten, Kommentare, Arbeit, Terminals, ihr Leben, Zärtliches, Versautes, Stöhnen, kurze Reaktionen wie „okay“ oder „oh yeah“. Nur „ja“, wenn er hörbar jemand anderen anspricht (Name/Anrede einer anderen Person, „Mama“, „Schatz, kannst du …“ an jemanden im Raum) oder es klar ein fremdes Gespräch ist.
 Antworte nur mit "ja" (eindeutig jemand anderes) oder "nein".`;
 
 /**

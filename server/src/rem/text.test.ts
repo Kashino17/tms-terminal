@@ -92,10 +92,13 @@ test('splitActions: *pause* wird eine echte Pause, nicht gesprochen', async () =
   assert.deepEqual(splitActions('Na gut. *lange Pause* Weiter.'), [{ text: 'Na gut.', pauseMs: 0 }, { text: 'Weiter.', pauseMs: 1100 }]);
 });
 
-test('splitActions: andere Regieanweisungen verschwinden, Fettes bleibt Text', async () => {
-  const { splitActions } = await import('./text');
-  assert.deepEqual(splitActions('Na gut *lacht* dann los.'), [{ text: 'Na gut dann los.', pauseMs: 0 }]);
-  assert.deepEqual(splitActions('[kichert] Erwischt.'), [{ text: 'Erwischt.', pauseMs: 0 }]);
+test('splitActions: Regieanweisungen werden zum Laut oder verschwinden, Fettes bleibt Text', async () => {
+  const { splitActions, SentenceStream } = await import('./text');
+  assert.deepEqual(splitActions('Na gut *lacht* dann los.'), [{ text: 'Na gut', pauseMs: 0 }, { text: 'Haha…', pauseMs: 0, sound: true }, { text: 'dann los.', pauseMs: 250 }]);
+  assert.deepEqual(splitActions('[kichert] Erwischt.'), [{ text: 'Hihi…', pauseMs: 0, sound: true }, { text: 'Erwischt.', pauseMs: 250 }]);
+  assert.deepEqual(splitActions('Na gut *zwinkert* dann los.'), [{ text: 'Na gut dann los.', pauseMs: 0 }]);
+  const ss = new SentenceStream();
+  assert.deepEqual(ss.push('Nimm 2 * drei. Dann weiter. '), ['Nimm 2 * drei.', 'Dann weiter.'], 'Malzeichen blockiert keinen Satzschnitt');
   assert.deepEqual(splitActions('Das ist **wichtig** hier.'), [{ text: 'Das ist **wichtig** hier.', pauseMs: 0 }]);
   assert.deepEqual(splitActions('Rechne 2 * 3 * 4.'), [{ text: 'Rechne 2 * 3 * 4.', pauseMs: 0 }], 'Malzeichen sind keine Anweisung');
   assert.deepEqual(splitActions('*pause*'), [], 'nur eine Pause: nichts zu sagen (die Pause gilt dem nächsten Stück)');
@@ -183,4 +186,20 @@ test('claimsShow: angekündigtes Zeigen erkennen, Angebote nicht', async () => {
   assert.ok(claimsShow('Hab dir Truscon aufgemacht.'));
   assert.ok(!claimsShow('Soll ich dir zeigen, was er macht?'));
   assert.ok(!claimsShow('Der Parser läuft noch.'));
+});
+
+// 06.12.: "*ein leises Keuchen, das sich in ein Zittern verwandelt*" was read out — and directions should be heard.
+test('Regieanweisungen: Laute statt Vorlesen, auch lange; nie mitten in *…* geschnitten', async () => {
+  const { splitActions, SentenceStream, soundOf } = await import('./text');
+  assert.deepEqual(splitActions('Gut. *ein leises Keuchen, das sich in ein Zittern verwandelt* Also… ich…'),
+    [{ text: 'Gut.', pauseMs: 0 }, { text: 'Hah…', pauseMs: 0, sound: true }, { text: 'Also… ich…', pauseMs: 250 }]);
+  assert.deepEqual(splitActions('*stöhnt* Genau da.'), [{ text: 'Mmmh… ahh…', pauseMs: 0, sound: true }, { text: 'Genau da.', pauseMs: 250 }]);
+  assert.deepEqual(splitActions('Mhm *lächelt* okay.'), [{ text: 'Mhm okay.', pauseMs: 0 }], 'ohne Laut: gestrichen');
+  assert.deepEqual(splitActions('Warte *pause* so.'), [{ text: 'Warte', pauseMs: 0 }, { text: 'so.', pauseMs: 600 }]);
+  assert.equal(soundOf('seufzt leise'), 'Hach…');
+  assert.equal(soundOf('atmet schwer'), 'Haah…');
+  assert.equal(soundOf('zwinkert'), null);
+  const ss = new SentenceStream({ eagerFirst: true });
+  const out = [...ss.push('*ein leises Keuchen, das sich in ein Zittern verwandelt. Dann still* Also, Kadir-kun, '), ...ss.push('komm her. '), ...ss.flush()];
+  assert.ok(out.every((p) => ((p.match(/\*/g) ?? []).length % 2) === 0), JSON.stringify(out));
 });

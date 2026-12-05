@@ -32,18 +32,43 @@ export function speakable(text: string): { speech: string; urls: string[] } {
 }
 
 /** Stage directions the model may write: *lacht*, (seufzt), [Pause]. */
-const ACTION_RE = /(?<!\*)\*(?![\s*])([^*\n]{1,40}?)(?<![\s*])\*(?!\*)|\(([^()\n]{1,40})\)|\[([^[\]\n]{1,40})\]/g;
+const ACTION_RE = /(?<!\*)\*(?![\s*])([^*\n]{1,160}?)(?<![\s*])\*(?!\*)|\(([^()\n]{1,40})\)|\[([^[\]\n]{1,40})\]/g;
 /** In brackets only these count as directions — "(Mac)" stays text. */
 const BRACKET_ACTION_RE = /^(?:(?:kurze|lange|kleine)\s+)?pause$|^(?:lacht|kichert|seufzt|lächelt|grinst|zwinkert|flüstert|schmunzelt|gähnt|summt|räuspert sich|hält inne)\b/i;
 const PAUSE_RE = /pause|hält inne|innehalten/i;
 
 /**
- * Rem's sentence split at its stage directions. A pause direction becomes real
- * silence before the next part (pauseMs); every other direction (*lacht*) is
- * dropped — the voice must never read them out (Fold, 05.12.: "*pause*" was spoken).
+ * A stage direction as a sound in her voice (06.12.: "*ein leises Keuchen …*" was read out,
+ * and he wants moaning, breathing, sighing to be heard, not described). The cloned voice
+ * takes no instructions — so the direction becomes the sound itself, spoken by her.
+ * Null: nothing to hear (a smile, a wink) — dropped.
  */
-export function splitActions(sentence: string): Array<{ text: string; pauseMs: number }> {
-  const parts: Array<{ text: string; pauseMs: number }> = [];
+const SOUNDS: Array<[RegExp, string, string?]> = [
+  // [what the direction says, the sound, a softer one for "leise"/"sanft"] — each voiced and
+  // read back by Whisper (06.12.); "Mrrr…" came out as "Mehr?", "Iih!" as noise: left out.
+  [/stöhn/i, 'Mmmh… ahh…', 'Mmmh…'],
+  [/keuch|hechel/i, 'Hah… hah…', 'Hah…'],
+  [/wimmer|winsel/i, 'Mmh… mmh…'],
+  [/seufz/i, 'Haaach…', 'Hach…'],
+  [/kicher|gluckst/i, 'Hihi…'],
+  [/lach/i, 'Haha…', 'Hehe…'],
+  [/summt|brumm/i, 'Mmm-hmm…'],
+  [/gähn/i, 'Haaah…'],
+  [/atm|atem|luft (hol|anhalt)|schnauf|haucht/i, 'Haah…', 'Hhh…'],
+];
+export function soundOf(direction: string): string | null {
+  for (const [re, loud, soft] of SOUNDS) if (re.test(direction)) return /leise|sanft|zart|kaum|sachte|flüster/i.test(direction) && soft ? soft : loud;
+  return null;
+}
+
+/**
+ * Rem's sentence split at its stage directions. A pause direction becomes real
+ * silence before the next part (pauseMs); a direction with a sound (*stöhnt leise*)
+ * becomes that sound in her voice (soundOf); anything else (*lächelt*) is dropped —
+ * the voice must never read a direction out (Fold, 05.12.: "*pause*" was spoken).
+ */
+export function splitActions(sentence: string): Array<{ text: string; pauseMs: number; sound?: boolean }> {
+  const parts: Array<{ text: string; pauseMs: number; sound?: boolean }> = [];
   const tidy = (t: string) => t.replace(/\s+/g, ' ').replace(/\s+([,.;:!?])/g, '$1').trim();
   let cur = '';
   let pause = 0;
@@ -53,10 +78,12 @@ export function splitActions(sentence: string): Array<{ text: string; pauseMs: n
     if (m[1] === undefined && !BRACKET_ACTION_RE.test(inner)) continue;   // ordinary brackets: text
     cur += sentence.slice(last, m.index) + ' ';
     last = (m.index ?? 0) + m[0].length;
-    if (!PAUSE_RE.test(inner)) continue;
+    const sound = m[1] !== undefined || BRACKET_ACTION_RE.test(inner) ? soundOf(inner) : null;
+    if (!PAUSE_RE.test(inner) && !sound) continue;
     const t = tidy(cur);
     if (t) { parts.push({ text: t, pauseMs: pause }); pause = 0; }
     cur = '';
+    if (sound) { parts.push({ text: sound, pauseMs: pause, sound: true }); pause = 250; continue; }
     pause = Math.max(pause, /lange/i.test(inner) ? 1100 : 600);
   }
   const t = tidy(cur + sentence.slice(last));
@@ -94,6 +121,10 @@ export function verbatimSlice(utterance: string, fromWord: string): string | nul
   return out || null;
 }
 
+/** An odd number of "*" so far: a stage direction is still open. */
+// A times sign ("2 * 3") has spaces on both sides and does not count.
+const openStar = (s: string) => ((s.match(/(?<=\S)\*|\*(?=\S)/g) ?? []).length % 2) === 1;
+
 /** Cuts a streamed answer into sentences the moment each one is complete. */
 export class SentenceStream {
   private buf = '';
@@ -108,7 +139,7 @@ export class SentenceStream {
     if (this.eager) {
       const m = /^(.*?[,:–—])\s+/s.exec(this.buf);
       const end = /[.!?…]\s/.exec(this.buf);
-      if (m && (!end || end.index > m[1].length)) {
+      if (m && (!end || end.index > m[1].length) && !openStar(m[1])) {
         // At least three words before the break, or it sounds clipped ("Ja," "Also,").
         if (m[1].trim().split(/\s+/).length >= 3) {
           this.eager = false;
@@ -126,6 +157,8 @@ export class SentenceStream {
         const word = (this.buf.slice(start, m.index).match(/([A-Za-zÄÖÜäöüß]+|\d+)$/) || ['', ''])[1];
         if (/^\d+$/.test(word) || ABBREVIATIONS.has(word.toLowerCase())) continue;
       }
+      // Inside "*…*": a direction never gets cut in two (each half would be read out).
+      if (openStar(this.buf.slice(0, m.index + m[0].length))) continue;
       const sentence = this.buf.slice(start, m.index + m[0].length).replace(/\s+/g, ' ').trim();
       if (sentence) out.push(...this.cut(sentence));
       start = m.index + m[0].length;

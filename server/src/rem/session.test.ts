@@ -498,3 +498,16 @@ test('Schnelle Antwort → kein Denk-Laut; getippt → nie', async () => {
   s.hear('Und jetzt?'); await done(out);
   assert.deepEqual(speech(out).filter((p) => p.text).map((p) => p.text), ['Ja.']);
 });
+
+// 06.12.: two of his sentences to her were judged "not for her" and lost; the next one was answered alone.
+test('Als „nicht an sie“ eingestuft: geht nicht verloren — sein nächster Satz nimmt ihn mit', async () => {
+  let calls = 0;
+  const { s, out, seen } = setup([[{ type: 'text', delta: 'Mhm, beides gehört.' }]], {
+    elsewhere: async () => ++calls === 1,
+  });
+  s.open();
+  s.hear('Weißt du, was ich heute gemacht habe? Ich war am Meer.', { voice: true }); await done(out);
+  out.length = 0;
+  s.hear('Hast du mir überhaupt zugehört?', { voice: true }); await done(out);
+  assert.match(String(seen.at(-1)?.at(-1)?.content), /Ich war am Meer\. Hast du mir überhaupt zugehört\?$/);
+});
