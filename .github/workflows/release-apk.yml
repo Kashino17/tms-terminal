@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Rem Live: deine Sprach-Begleiterin. Der Rem-Knopf ueber der App oeffnet ihren Raum - du redest frei mit ihr, sie antwortet mit ihrer Stimme, Lippen und Untertitel. Sie behaelt alle Terminals auf Mac und Windows im Blick, sagt Bescheid, wenn etwas fertig ist oder auf dich wartet, drueckt Freigaben nur auf dein Ja, schickt deine Worte woertlich an ein Terminal (3 Sekunden Stopp), fasst Sitzungen zusammen und bringt dir Russisch bei. Links liest sie nie vor. Alles lokal (LM Studio + Stimme auf dem Mac) - der Mac-Server braucht dafuer ein Update." \
+            --notes "Rem Live Fixes: die minimierte Rem-Blase oeffnet den Raum wieder per Fingertipp. Rem erkennt das Ende deiner Saetze jetzt auch in normalen (nicht totenstillen) Raeumen - sie lernt das Hintergrundrauschen. Minimiert hoert Rem nicht mehr zu, damit das Terminal-Diktat wieder geht. Der Rem-Kreis laesst sich frei verschieben (ziehen) und bleibt dort. Fuer Gedaechtnis und Protokoll braucht der Mac-Server ein Update." \
             --latest

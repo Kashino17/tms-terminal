@@ -2,7 +2,7 @@
   "expo": {
     "name": "TMS Terminal",
     "slug": "tms-terminal",
-    "version": "1.163.0",
+    "version": "1.163.1",
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -15,11 +15,11 @@
         "backgroundColor": "#313C54"
       },
       "package": "com.tms.terminal",
-      "versionCode": 26300
+      "versionCode": 26301
     },
     "ios": {
       "bundleIdentifier": "com.tms.terminal",
-      "buildNumber": "1.163.0",
+      "buildNumber": "1.163.1",
       "supportsTablet": true,
       "infoPlist": {
         "NSAppTransportSecurity": {
