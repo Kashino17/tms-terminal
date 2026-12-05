@@ -54,6 +54,8 @@ export class DictationUpload {
     readonly format: 'adts' | 'file',
     readonly enhance: boolean,
     private io: DictationIO,
+    /** More fields for the start message (Rem's microphone: `mode`). */
+    private extra: Record<string, unknown> = {},
   ) {
     this.lastHeard = io.now();
   }
@@ -61,7 +63,7 @@ export class DictationUpload {
   get done(): boolean { return this.text !== null || this.error !== null; }
 
   begin(): void {
-    this.io.send({ type: 'dictation:start', payload: { id: this.id, format: this.format, enhance: this.enhance } });
+    this.io.send({ type: 'dictation:start', payload: { ...this.extra, id: this.id, format: this.format, enhance: this.enhance } });
   }
 
   /** Send bytes [sent, fileSize). Serialized: a pump already running is awaited instead. */

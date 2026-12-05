@@ -241,7 +241,7 @@ async function main(): Promise<void> {
       // build/startedAt: which code this server really runs — `tms-terminal
       // version` (and a look from another machine) can tell a finished update
       // from one that stopped halfway.
-      res.end(JSON.stringify({ status: 'ok', platform: getPlatform(), build: RUNNING_BUILD, startedAt: STARTED_AT, caps: [...(dictationAvailable() ? ['dictation'] : []), ...(voiceAvailable() ? ['speech'] : [])] }));
+      res.end(JSON.stringify({ status: 'ok', platform: getPlatform(), build: RUNNING_BUILD, startedAt: STARTED_AT, caps: [...(dictationAvailable() ? ['dictation', 'rem-listen'] : []), ...(voiceAvailable() ? ['speech'] : [])] }));
     } else {
       res.writeHead(404);
       res.end('Not found');

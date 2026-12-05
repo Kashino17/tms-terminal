@@ -1190,6 +1190,7 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
     call,
     remDev: dictDev ?? null,
     remConn: dictWs,
+    listens: () => !!devicesRef.current.find((d) => d.id === dictDevRef.current)?.caps?.includes('rem-listen'),
     peers: () => devicesRef.current
       .filter((d) => d.online && d.id !== dictDevRef.current)
       .map((d) => ({

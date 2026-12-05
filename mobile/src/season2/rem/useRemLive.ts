@@ -22,6 +22,7 @@ import type { WebSocketService } from '../../services/websocket.service';
 import { DictationUpload, type DictationIO } from '../hooks/dictationClient';
 import { createSpeechQueue, type SpeechPiece, type SpeechQueue } from '../speech/queue.core.mjs';
 import { createVad, micWanted } from './vad.core.mjs';
+import { micPlan } from './micPlan.core.mjs';
 import { createPeerBook } from './peers.core.mjs';
 import { REM_AVATAR } from './remAvatar';
 
@@ -31,6 +32,8 @@ const PUMP_EVERY_MS = 400;
 const IDLE_RESTART_MS = 20_000;
 /** A single utterance never runs longer than this. */
 const MAX_UTTERANCE_MS = 45_000;
+/** Hands-free with the Mac's ears: no speech for this long → a fresh recording (cancelled, nothing sent to Rem). */
+const FREE_ROTATE_MS = 30_000;
 const KEEP_AWAKE_TAG = 'tms-rem-live';
 const PIECE_PREFIX = 'tms-rem-';
 
@@ -54,9 +57,11 @@ export interface UseRemLiveArgs {
   /** All other online devices (id + display name) and their sessions. */
   peers: () => Array<{ id: string; name: string; sessionIds: string[] }>;
   connOf: (deviceId: string) => WebSocketService | null;
+  /** Rem's Mac has the ears ("rem-listen"): it hears the stream and decides where an utterance ends. */
+  listens?: () => boolean;
 }
 
-export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveArgs) {
+export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: UseRemLiveArgs) {
   const remCall = useCallback((method: string, ...args: unknown[]) => call('remCall', method, args), [call]);
 
   const s = useRef({
@@ -86,12 +91,23 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
     pump: null as ReturnType<typeof setInterval> | null,
     vad: createVad(),
     micBusy: false,
+    /** The orb or the circle is held: talk until released. */
+    holding: false,
+    /** How the running recording listens: the Mac's ears (free/ptt) or the phone's own VAD (legacy server). */
+    recMode: null as 'free' | 'ptt' | 'legacy' | null,
+    /** The finished upload came from the phone's VAD: its result is the text (newer: the Mac says it as rem:partial). */
+    pendingLegacy: false,
+    /** Hands-free: the Mac heard speech start (or a recording began) — drives the rotation. */
+    lastSpeechAt: 0,
+    uttOpen: false,
   }).current;
   const book = useRef(createPeerBook()).current;
   const connRef = useRef(remConn);
   connRef.current = remConn;
   const argsRef = useRef({ peers, connOf });
   argsRef.current = { peers, connOf };
+  const listensRef = useRef(listens);
+  listensRef.current = listens;
 
   const send = useCallback((type: string, payload: Record<string, unknown> = {}) => connRef.current?.send({ type, payload } as never) ?? false, []);
 
@@ -106,15 +122,23 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
       // The utterance: send the rest and end it — the server transcribes and hands the text to Rem.
       // The file stays until the result arrives (a reconnect may need it again).
       s.pending = upload; s.pendingUri = uri; s.upload = null;
+      s.pendingLegacy = s.recMode === 'legacy';
+      s.recMode = null;
       await upload.finish().catch(() => {});
     } else {
       if (upload && !upload.done) send('dictation:cancel', { id: upload.id });
       s.upload = null;
+      s.recMode = null;
       if (uri) FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
     }
   }, [s, send]);
 
-  const wantMic = useCallback(() => micWanted({ open: s.open, minimized: s.minimized, muted: s.muted, playing: s.playing, server: s.server, connected: !!connRef.current }), [s]);
+  /** What the microphone should do now: off, the Mac's ears (free/ptt), or the phone's own VAD for an older Mac. */
+  const plan = useCallback((): 'off' | 'free' | 'ptt' | 'legacy' => {
+    const base = { open: s.open, minimized: s.minimized, muted: s.muted, playing: s.playing, server: s.server, connected: !!connRef.current };
+    if (!listensRef.current?.()) return micWanted(base) ? 'legacy' : 'off';
+    return micPlan({ ...base, holding: s.holding });
+  }, [s]);
 
   const onLevel = useCallback((db: number) => {
     const now = Date.now();
@@ -122,6 +146,15 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
     // The orb's bars: only real changes, at most ~7 per second (every call crosses the bridge).
     if (Math.abs(lvl - s.lastLevel) > 0.04 && now - s.lastLevelAt > 140) { s.lastLevel = lvl; s.lastLevelAt = now; remCall('level', lvl); }
     if (db > s.peakDb) s.peakDb = db;
+    if (s.recMode === 'free') {
+      // The Mac decides what an utterance is. Here only: a long silence → a fresh recording.
+      if (!s.uttOpen && s.lastSpeechAt && now - s.lastSpeechAt > FREE_ROTATE_MS) {
+        s.lastSpeechAt = now;
+        void stopRecording(false).then(() => { void syncMic(); });
+      }
+      return;
+    }
+    if (s.recMode !== 'legacy') return;
     const ev = s.vad.feed(db, now);
     // Why a recording ended + what the room sounded like: the Mac's log is the only place the Fold's real levels show up.
     const report = (why: string, ms: number) => send('rem:vad', { why, ms, peak: Math.round(s.peakDb), ...s.vad.stats() });
@@ -149,7 +182,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s, remCall, send, stopRecording]);
 
-  const startRecording = useCallback(async () => {
+  const startRecording = useCallback(async (mode: 'free' | 'ptt' | 'legacy') => {
     const conn = connRef.current;
     if (!conn) return;
     const { granted } = await Audio.requestPermissionsAsync();
@@ -170,23 +203,35 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
       now: () => Date.now(),
     };
     s.rec = recording; s.uri = uri; s.recStartedAt = Date.now(); s.speechAt = 0; s.peakDb = -160;
+    s.recMode = mode;
     // "rem-" makes the server hand the result to Rem instead of the dock.
-    s.upload = new DictationUpload(`rem-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`, 'adts', false, io);
+    const id = `rem-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
+    if (mode === 'legacy') { s.upload = new DictationUpload(id, 'adts', false, io); return; }
+    // The Mac's ears: the stream starts at once, the Mac finds the speech in it.
+    s.upload = new DictationUpload(id, 'adts', false, io, { mode });
+    s.upload.begin();
+    s.pump = setInterval(() => { s.upload?.pump().catch(() => {}); }, PUMP_EVERY_MS);
+    s.lastSpeechAt = Date.now(); s.uttOpen = false;
+    if (mode === 'ptt') remCall('you', '…', false);
   }, [s, remCall, onLevel]);
 
-  /** Mic on exactly while Rem listens; serialized, so on/off never overlap. */
+  /** Mic on exactly while Rem listens (or is held); serialized, so on/off never overlap. */
   const syncMic = useCallback(async () => {
     if (s.micBusy) return;
     s.micBusy = true;
     try {
-      for (let i = 0; i < 3; i++) {
-        const want = wantMic();
-        if (want && !s.rec) await startRecording().catch(() => {});
-        else if (!want && s.rec) await stopRecording(!!s.speechAt);
+      for (let i = 0; i < 4; i++) {
+        const want = plan();
+        if (s.rec && want !== s.recMode) {
+          // What was said goes to the Mac: a released hold, or the room moving on (Rem thinks, speaks).
+          // Muted, minimized, closed: dropped. The phone's own VAD sends only a started utterance.
+          const keep = s.recMode === 'legacy' ? !!s.speechAt : s.recMode === 'ptt' || (s.open && !s.minimized && !s.muted);
+          await stopRecording(keep);
+        } else if (!s.rec && want !== 'off') await startRecording(want).catch(() => {});
         else break;
       }
     } finally { s.micBusy = false; }
-  }, [s, wantMic, startRecording, stopRecording]);
+  }, [s, plan, startRecording, stopRecording]);
 
   // ── Rem's voice ──────────────────────────────────────────────────────────
   const showState = useCallback(() => {
@@ -283,6 +328,23 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
         s.muted = payload.muted === true;
         void syncMic();
         return true;
+      case 'rem:hold': {
+        // Hold to talk (the room's orb, the circle outside): only what is said while held counts.
+        const down = payload.down === true;
+        // An older Mac has no ears for it (it would never answer a release): the orb stays a tap.
+        if (down === s.holding || (down && !listensRef.current?.())) return true;
+        s.holding = down;
+        remCall('holding', down);
+        if (down) {
+          if (s.playing || s.server === 'speak') { stopVoice(); send('rem:stop'); }
+        } else {
+          if (s.upload && s.recMode === 'ptt') send('rem:ptt_end', { id: s.upload.id });
+          // A turn follows (or the Mac drops a too-short hold and says so): no free listening meanwhile.
+          s.server = 'think'; showState();
+        }
+        void syncMic();
+        return true;
+      }
       case 'rem:confirm':
         send('rem:confirm', { id: payload.id, ok: payload.ok === true });
         return true;
@@ -292,7 +354,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
       default:
         return true;
     }
-  }, [s, remCall, send, stopVoice, stopRecording, syncMic]);
+  }, [s, remCall, send, stopVoice, stopRecording, syncMic, showState]);
 
   // ── server → here (every device's messages pass; Rem's only from remDev) ──
   const onServer = useCallback((srvId: string, m: { type?: string; sessionId?: string; payload?: any }): boolean => {
@@ -307,15 +369,38 @@ export function useRemLive({ call, remDev, remConn, peers, connOf }: UseRemLiveA
           if (s.pendingUri) FileSystem.deleteAsync(s.pendingUri, { idempotent: true }).catch(() => {});
           s.pendingUri = null;
         }
-        const text = out === 'result' ? (mine.text ?? '').trim() : '';
-        if (text) remCall('you', text, true);
-        else { remCall('you', '', false); s.server = 'listen'; showState(); void syncMic(); }
+        if (s.pendingLegacy || mine === s.upload) {
+          const text = out === 'result' ? (mine.text ?? '').trim() : '';
+          if (text) remCall('you', text, true);
+          else { remCall('you', '', false); s.server = 'listen'; showState(); void syncMic(); }
+        }
+        // The Mac's ears: the words came as rem:partial; the upload's result only closes it.
       } else if (out === 'restart' && mine.isEnded) mine.finish().catch(() => {});
       return true;
     }
     if (!m.type.startsWith('rem:')) return false;
     const p = m.payload ?? {};
     switch (m.type) {
+      case 'rem:speech_started':
+        s.uttOpen = true; s.lastSpeechAt = Date.now();
+        remCall('you', '…', false);
+        break;
+      case 'rem:speech_stopped':
+        s.uttOpen = false; s.lastSpeechAt = Date.now();
+        break;
+      case 'rem:partial': {
+        // Live text while he speaks; the final one is what Rem answers to.
+        const text = typeof p.text === 'string' ? p.text : '';
+        if (!p.final) { remCall('you', text || '…', false); break; }
+        if (text) { remCall('you', text, true); s.server = 'think'; showState(); }
+        else {
+          // Nothing worth answering (noise, a too-short hold): back to listening.
+          remCall('you', '', false);
+          if (s.server === 'think') { s.server = 'listen'; showState(); }
+        }
+        void syncMic();
+        break;
+      }
       case 'rem:state':
         s.server = p.state as ServerState;
         showState();
