@@ -7,7 +7,7 @@
  * clipboard, and speaks to the page through window.TMSBridge.
  */
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, BackHandler, View, Text, Pressable, StyleSheet, Alert, Modal, TextInput, NativeModules, Platform, StatusBar, Keyboard, Dimensions } from 'react-native';
+import { AppState, BackHandler, Linking, View, Text, Pressable, StyleSheet, Alert, Modal, TextInput, NativeModules, Platform, StatusBar, Keyboard, Dimensions } from 'react-native';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
@@ -1208,6 +1208,24 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
     // Letzter Wert: früher „KI-Prompt“ — der Server kennt das nicht mehr.
     dictationBubble.configure(dictHost, Number(dictPort), dictToken, false);
   }, [dictHost, dictPort, dictToken]);
+  // Rem's bubble outside TMS was tapped (com.tms.terminal://rem): open the room once the page is up.
+  const remLinkRef = useRef(false);
+  useEffect(() => {
+    const isRem = (url: string | null) => !!url && /^com\.tms\.terminal:\/\/rem\b/.test(url);
+    Linking.getInitialURL().then((u) => { if (isRem(u)) remLinkRef.current = true; }).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => { if (isRem(url)) remLinkRef.current = true; });
+    return () => sub.remove();
+  }, []);
+  useEffect(() => {
+    if (!ready) return;
+    const t = setInterval(() => {
+      if (!remLinkRef.current) return;
+      remLinkRef.current = false;
+      call('remCall', 'open', []);
+    }, 300);
+    return () => clearInterval(t);
+  }, [ready, call]);
+
   const pushBubbleStatus = useCallback(() => {
     if (!ready || !dictationBubble.available) return;
     dictationBubble.status().then((st) => { if (st) call('bubbleStatus', st); });
@@ -1769,6 +1787,12 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
       case 'bubble:wake':
         dictationBubble.wake();
         pushBubbleStatus();
+        break;
+      case 'bubble:rem':
+        // Settings › Diktat › Bubble: "Rem überall" / "Meldungen vorlesen".
+        if (payload?.key === 'remEverywhere') dictationBubble.setRemEverywhere(payload?.value === true);
+        else if (payload?.key === 'remAnnounce') dictationBubble.setRemAnnounce(payload?.value === true);
+        setTimeout(pushBubbleStatus, 300);
         break;
       case 'bubble:copytrace':
         void dictationBubble.copyTrace().then((n) => {

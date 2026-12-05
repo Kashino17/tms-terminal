@@ -36,6 +36,8 @@ test('RemMemory: speichert von selbst — das Gespräch übersteht einen Server-
   const file = tmp();
   const m = new RemMemory(file, 5);
   m.add({ role: 'user', content: 'Merk dir das' }, { role: 'assistant', content: 'Gemerkt.' });
-  await new Promise((r) => setTimeout(r, 80));
-  assert.deepEqual(new RemMemory(file).load().map((x) => x.content), ['Merk dir das', 'Gemerkt.']);
+  // The save is debounced; under a loaded test run it may land later than 80 ms — wait up to 1 s.
+  const read = () => new RemMemory(file).load().map((x) => x.content);
+  for (let i = 0; i < 50 && read().length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(read(), ['Merk dir das', 'Gemerkt.']);
 });

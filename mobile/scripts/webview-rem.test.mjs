@@ -178,6 +178,24 @@ if (!PW) {
     } finally { await browser.close(); }
   });
 
+  test('Einstellungen › Diktat › Bubble: „Rem überall“ und „Meldungen vorlesen“ schalten', async () => {
+    const { browser, page, errors } = await boot();
+    try {
+      await page.evaluate(() => { document.body.classList.remove('is-locked'); show('settings'); window.__settingsOpen('diktat'); });
+      await page.evaluate(() => document.querySelector('[data-st-act="dw:tab:bubble"]').click());
+      await page.evaluate(() => window.TMSBridge.bubbleStatus({ serviceOn: true, bound: true, enabled: true, snoozedUntil: 0, keepAlive: true, notifications: true, remEverywhere: false, remAnnounce: true }));
+      const rows = () => page.evaluate(() => [...document.querySelectorAll('[data-st-row^="rem-"]')].map((r) => r.dataset.stRow));
+      assert.deepEqual(await rows(), ['rem-everywhere'], 'Vorlesen erst, wenn Rem überall an ist');
+      const sent = () => page.evaluate(() => window.__msgs.filter((m) => m.type === 'bubble:rem').map((m) => m.payload));
+      await page.evaluate(() => document.querySelector('[data-st-switch="bubble.remEverywhere"]').click());
+      assert.deepEqual(await sent(), [{ key: 'remEverywhere', value: true }]);
+      assert.deepEqual(await rows(), ['rem-everywhere', 'rem-announce']);
+      await page.evaluate(() => document.querySelector('[data-st-switch="bubble.remAnnounce"]').click());
+      assert.deepEqual(await sent(), [{ key: 'remEverywhere', value: true }, { key: 'remAnnounce', value: false }]);
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+  });
+
   test('minimiert: ein Fingertipp auf die Rem-Blase öffnet den Raum wieder', async () => {
     const { browser, page, errors } = await boot();
     try {

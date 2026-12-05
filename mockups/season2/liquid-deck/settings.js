@@ -320,6 +320,9 @@
         else if (b.enabled) bub += row('bubble-snooze', '15 Minuten pausieren', 'Blendet die Bubble kurz aus', pill('Pause', 'bubble:snooze'));
         if (b.enabled && typeof b.keepAlive === 'boolean') bub += row('bubble-keep', 'Hintergrund-Schutz', !b.keepAlive ? 'Nicht aktiv — antippen zum Starten' : b.notifications === false ? 'Benachrichtigung blockiert — antippen zum Erlauben' : 'Die Bubble bleibt im Hintergrund wach',
           val(!b.keepAlive ? 'Aus' : b.notifications === false ? 'Prüfen' : 'An', !b.keepAlive || b.notifications === false ? 'warn' : 'ok'), (!b.keepAlive || b.notifications === false) ? { tap: 'bubble:keep' } : {});
+        // Rem outside TMS: her circle floats over every app (hold = talk, tap = room).
+        bub += row('rem-everywhere', 'Rem überall', 'Rem schwebt auch außerhalb von TMS — halten zum Sprechen', sw('bubble.remEverywhere', !!b.remEverywhere));
+        if (b.remEverywhere) bub += row('rem-announce', 'Meldungen vorlesen', 'Rem sagt von sich aus, wenn ein Terminal fertig ist oder wartet', sw('bubble.remAnnounce', b.remAnnounce !== false));
       }
       const diag = st.key === 'wait' ? '' : `<details class="st-more"${openMore ? ' open' : ''}><summary>${ic('chev', 2)}<span>Fehlersuche</span><small>Letzte Prüfung ${b.lastCheckAt ? ago(b.lastCheckAt) : '—'}</small></summary>
         ${b.lastCheckAt ? row('bubble-check', 'Letzte Prüfung', `${hhmm(b.lastCheckAt)} — ${esc(b.lastCheck)}`) : ''}
@@ -576,6 +579,11 @@
     if (path === 'cardLook') { setCardLook(v); say(label(CARD_LOOKS, v)); render(true); return; }
     if (path.startsWith('adhan.')) setAdhan(path.slice(6), v);
     else if (path === 'bubble.enabled') { if (S().bubble) S().bubble.enabled = v; post('bubble:toggle', { enabled: v }); }
+    else if (path === 'bubble.remEverywhere' || path === 'bubble.remAnnounce') {
+      const key = path.slice(7);
+      if (S().bubble) S().bubble[key] = v;
+      post('bubble:rem', { key, value: v });
+    }
     else if (path === 'appLock' && LIVE()) { post('settings:set', { key: path, value: v }); render(true); return; } // App fragt PIN ab und meldet zurück
     else { setPath(S(), path, v); post('settings:set', { key: path, value: v }); }
     if (msg) say(msg);

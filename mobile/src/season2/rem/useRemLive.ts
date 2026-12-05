@@ -14,7 +14,7 @@
  *          every 2 s; what Rem does to them comes back as rem:peer_action.
  */
 import { useCallback, useEffect, useRef } from 'react';
-import { Linking } from 'react-native';
+import { AppState, Linking } from 'react-native';
 import { Audio } from 'expo-av';
 import * as FileSystem from 'expo-file-system';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
@@ -476,6 +476,18 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
       s.pending?.onReconnect();
     });
   }, [remConn, s, send]);
+
+  // The app goes to the background: the circle's quiet session ends — outside TMS the
+  // Rem bubble (its own connection) takes over, and two voices must not announce.
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (st) => {
+      if (st !== 'background' || !s.bg || s.open) return;
+      s.bg = false;
+      if (s.holding) { s.holding = false; remCall('holding', false); void syncMic(); }
+      send('rem:close');
+    });
+    return () => sub.remove();
+  }, [s, send, remCall, syncMic]);
 
   // Leaving the screen for good.
   useEffect(() => () => {

@@ -22,6 +22,10 @@ export interface BubbleStatus {
   /** The bubble's last show/hide decision in words, and when it was made. */
   lastCheckAt?: number;
   lastCheck?: string;
+  /** "Rem überall": Rem's bubble outside TMS (missing on older native builds). */
+  remEverywhere?: boolean;
+  /** "Meldungen vorlesen" for that bubble. */
+  remAnnounce?: boolean;
 }
 
 interface NativeBubble {
@@ -34,6 +38,8 @@ interface NativeBubble {
   startKeepAlive?(): void;
   copyTrace?(): Promise<number>;
   openNotificationSettings?(): void;
+  setRemEverywhere?(on: boolean): void;
+  setRemAnnounce?(on: boolean): void;
 }
 
 const native: NativeBubble | null =
@@ -60,4 +66,6 @@ export const dictationBubble = {
     try { return await native.copyTrace(); } catch { return null; }
   },
   openNotificationSettings(): void { native?.openNotificationSettings?.(); },
+  setRemEverywhere(on: boolean): void { native?.setRemEverywhere?.(on); },
+  setRemAnnounce(on: boolean): void { native?.setRemAnnounce?.(on); },
 };
