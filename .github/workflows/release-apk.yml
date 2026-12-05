@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Rem-Fixes: Die Rem-Blase ausserhalb der App verschwindet nicht mehr beim Erscheinen oder Antippen (ihre eigenen Fenster galten als TMS im Vordergrund). Rem haelt den Mac bei langsamem Netz nicht mehr faelschlich fuer getrennt und hoert nach einem Verbindungs-Aussetzer wieder zu. Startet das Echo-Mikrofon nicht, nimmt sie das normale. Loslassen ohne Aufnahme zeigt einen Hinweis statt ewig zu warten. Braucht das Mac-Update (tms-terminal update)." \
+            --notes "Fluessiger: Rems Figur hat nach dem ersten Oeffnen ununterbrochen im Hintergrund weitergezeichnet (rund 24 000 Zeichenaufrufe pro Sekunde, auch bei geschlossenem Raum) - die ganze App ruckelte beim Oeffnen, Schliessen und Wechseln. Jetzt zeichnet sie nur, solange man sie sieht (Raum offen oder Blase). Enthaelt alles aus v1.167.2 (Rem-Blase bleibt, Rem hoert nach Aussetzern wieder zu)." \
             --latest
