@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Rem redet wie am Telefon: Ihre Stimme laeuft im Raum ueber den Anruf-Weg (Lautsprecher), damit das Handy ihr Echo herausfiltert und du ihr ins Wort fallen kannst. Das Mikro bleibt an, waehrend sie nachdenkt - redest du nach einer Pause weiter, gehoert es zu deinem Satz. Zeigt Rem ausserhalb von TMS ein Terminal, oeffnet sich TMS direkt dort. Mit dem Mac-Update (tms-terminal update): Lagebild aller Terminals, 'Zeig mir ...' oeffnet wirklich, Denk-Laute ('Hmm, Moment.'), schnellere Antworten." \
+            --notes "Rem: Oeffnest du den Raum, bevor die App den Mac gefunden hat (gleich nach dem Start oder waehrend der Mac neu startet), wartet sie jetzt ('Verbinde mit dem Mac ...') und oeffnet sich von selbst, sobald er da ist - statt sofort 'nicht verbunden' zu sagen." \
             --latest

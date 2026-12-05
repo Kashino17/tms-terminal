@@ -109,6 +109,9 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     pump: null as ReturnType<typeof setInterval> | null,
     vad: createVad(),
     micBusy: false,
+    /** The room was opened before the Mac's connection was known: it opens itself once it is. */
+    awaitConn: false,
+    awaitTimer: null as ReturnType<typeof setTimeout> | null,
     /** Call mode wanted (room open) / really on (false with headphones): her voice then plays as a call. */
     callWanted: false,
     callOn: false,
@@ -393,7 +396,23 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
         if (!s.avatarSent) { s.avatarSent = true; remCall('avatar', REM_AVATAR); }
         return true;
       case 'rem:open':
-        if (!connRef.current) { remCall('setState', 'sleep'); remCall('text', -1, 'Der Mac ist gerade nicht verbunden.'); return true; }
+        // Right after the app starts, or while the Mac restarts, its connection is not known yet
+        // (the device check runs every 20 s). Giving up here made Rem "never connected" (06.12.):
+        // the room waits instead and opens by itself the moment the Mac is there.
+        if (!connRef.current) {
+          s.awaitConn = true; s.minimized = false;
+          // Own negative "turns": the page clears its line only when the turn changes, and a text sets "speak".
+          remCall('text', -2, 'Verbinde mit dem Mac …');
+          remCall('setState', 'sleep');
+          if (s.awaitTimer) clearTimeout(s.awaitTimer);
+          s.awaitTimer = setTimeout(() => {
+            s.awaitTimer = null;
+            if (s.awaitConn) { remCall('text', -3, 'Der Mac antwortet gerade nicht – ich bleib dran.'); remCall('setState', 'sleep'); }
+          }, 12_000);
+          return true;
+        }
+        s.awaitConn = false;
+        if (s.awaitTimer) { clearTimeout(s.awaitTimer); s.awaitTimer = null; }
         // Again from the bubble: listening resumes.
         if (s.open) { s.minimized = false; send('rem:open', { greet: false }); void syncMic(); return true; }
         s.open = true; s.minimized = false; s.bg = false;
@@ -403,6 +422,8 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
         void syncMic();
         return true;
       case 'rem:close':
+        s.awaitConn = false;
+        if (s.awaitTimer) { clearTimeout(s.awaitTimer); s.awaitTimer = null; }
         s.open = false; s.minimized = false; s.bg = false; s.holding = false;
         stopVoice();
         void stopRecording(false).then(() => syncMic());   // also ends call mode
@@ -470,6 +491,8 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
         return true;
     }
   }, [s, remCall, send, stopVoice, stopRecording, syncMic, showState, phoneLog]);
+  const onPageRef = useRef(onPage);
+  onPageRef.current = onPage;
 
   // ── server → here (every device's messages pass; Rem's only from remDev) ──
   const onServer = useCallback((srvId: string, m: { type?: string; sessionId?: string; payload?: any }): boolean => {
@@ -574,8 +597,15 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
   // The Mac's connection came back (it can vanish for a moment when /health hangs): the same
   // socket returns without a "connected" event — put the mic where the plan wants it.
   useEffect(() => {
+    if (remConn && s.awaitConn) {
+      // Opened while the Mac was not there yet: now it is — open as if just tapped.
+      phoneLog('room: Mac connection there now — opening the waiting room');
+      remCall('text', -4, '');
+      onPageRef.current?.('rem:open', {});
+      return;
+    }
     if (remConn && (s.open || s.bg)) void syncMic();
-  }, [remConn, s, syncMic]);
+  }, [remConn, s, syncMic, remCall, phoneLog]);
 
   // Reconnect: the server forgot the room — open it again (quietly) and resume an upload.
   useEffect(() => {
