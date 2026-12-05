@@ -15,6 +15,7 @@ import { createTurns, type TurnEvent } from './turns';
 import { EchoGate } from './echo';
 import { echoOf } from './text';
 
+import { type VoiceId, NOT_HIM, HIM, LEARN, MIN_VOICE_SECS } from './voiceid';
 export interface ListenerDeps {
   openPcm(): PcmStream;
   /** Null or failing: listening falls back to loudness (logged once). */
@@ -33,6 +34,8 @@ export interface ListenerDeps {
   recent?(): string | null;
   /** He talks over her (hands-free, echo gate armed, his own words): stop her. */
   interrupt?(): void;
+  /** His voice: how much an utterance sounds like him (null: unknown). Hands-free only. */
+  voice?: VoiceId | null;
   /** Measures her echo per answer; interrupting only once it is armed (spec). */
   gate?: { readonly armed: boolean; feed(probs: number[], speaking: boolean): string | null; echo(): void; skip(): void };
 }
@@ -355,18 +358,34 @@ export class RemListener {
       this.out('rem:partial', { utt: u.n, text: '', final: true });
       return;
     }
-    if (this.isEcho(u, text)) { this.dropEcho(r, u, 'end'); return; }
-    if (u.probe) {
-      this.gate.skip();
-      this.deps.log(`[rem] utterance ${u.n} over her voice not answered (echo gate not armed)`);
+    // Not his voice (colleagues, TV, people nearby): not answered, never cuts her.
+    const voice = r.mode === 'free' ? await this.voiceScore(r, s, u.from, end) : null;
+    if (r.cancelled) return;
+    if (voice !== null && voice < NOT_HIM) {
+      this.deps.log(`[rem] utterance ${u.n}: not his voice (${voice.toFixed(2)}, ${text.length} chars) — dropped`);
+      this.out('rem:partial', { utt: u.n, text: '', final: true });
       return;
     }
+    if (this.isEcho(u, text)) { this.dropEcho(r, u, 'end'); return; }
+    // Over her voice with the echo gate unarmed: only his own voice counts (her echo is not him).
+    if (u.probe && !(voice !== null && voice >= HIM)) {
+      this.gate.skip();
+      this.deps.log(`[rem] utterance ${u.n} over her voice not answered (echo gate not armed${voice !== null ? `, voice ${voice.toFixed(2)}` : ''})`);
+      return;
+    }
+    if (voice !== null && voice >= LEARN) this.deps.voice?.learn(this.speechOnly(r, s, u.from, end));
     // Already quiet: nothing to cut off — just his turn.
-    if (u.over !== undefined && !u.cut && this.herVoice() !== null) this.cutHer(u, text);
+    if (u.over !== undefined && !u.cut && this.herVoice() !== null && (voice === null || voice >= HIM)) this.cutHer(u, text);
     r.text = text;
     this.out('rem:partial', { utt: u.n, text, final: true });
-    this.deps.log(`[rem] heard ${text.length} chars (speech ${speech.toFixed(1)}s, end by ${ev.by}, partials ${u.partials}, final +${this.deps.now() - t0}ms)`);
+    this.deps.log(`[rem] heard ${text.length} chars (speech ${speech.toFixed(1)}s, end by ${ev.by}, partials ${u.partials}, final +${this.deps.now() - t0}ms${voice !== null ? `, voice ${voice.toFixed(2)}` : ''})`);
     this.deps.heard(text);
+  }
+
+  /** How much this stretch sounds like him (null: no voice id, too little speech, or it failed). */
+  private async voiceScore(r: Rec, s: Float32Array, from: number, to: number): Promise<number | null> {
+    if (!this.deps.voice || this.speechSecs(r, from, to) < MIN_VOICE_SECS) return null;
+    return this.deps.voice.score(this.speechOnly(r, s, from, to)).catch(() => null);
   }
 
   /** Live text: freeze what lies before the last inner pause, transcribe the rest again. */
@@ -383,11 +402,21 @@ export class RemListener {
     if (r.utt !== u || r.cancelled) return;   // ended meanwhile: the final says it
     const text = join(u.fixed, tail);
     if (text && this.isEcho(u, text)) { this.dropEcho(r, u, 'live'); return; }
-    if (u.probe) return;   // not shown, never cuts
+    // Over her voice: his own voice may cut her — also before the echo gate is armed.
+    const twoWords = text.split(/\s+/).filter(Boolean).length >= 2;
+    const over = u.over !== undefined && !u.cut && twoWords && this.herVoice() !== null;
+    const voice = over ? await this.voiceScore(r, s, u.from, end) : null;
+    if (r.utt !== u || r.cancelled) return;
+    if (u.probe) {
+      if (!(voice !== null && voice >= HIM)) return;   // not shown, never cuts
+      delete u.probe;
+      this.deps.log(`[rem] utterance ${u.n}: his voice over hers (${voice.toFixed(2)}) — counts without the echo gate`);
+      this.out('rem:speech_started', { utt: u.n });
+    }
     if (u.over !== undefined && !u.cut && text) {
       // Two of his own words while she still talks: she stops. Quiet already: just his turn.
       if (this.herVoice() === null) delete u.over;
-      else if (text.split(/\s+/).filter(Boolean).length >= 2) this.cutHer(u, text);
+      else if (twoWords && (voice === null || voice >= HIM)) this.cutHer(u, text);
     }
     u.partials++;
     r.turns.setText(text);

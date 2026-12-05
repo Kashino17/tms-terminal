@@ -33,3 +33,5 @@ tqdm==4.68.4
 typing-extensions==4.16.0
 urllib3==2.7.0
 silero-vad==6.3
+sherpa-onnx==2.0.3
+sherpa-onnx-core==2.0.3

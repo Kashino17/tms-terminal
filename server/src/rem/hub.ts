@@ -14,6 +14,7 @@ import { prewarmVoice, remVoicePaths, synthesize } from '../voice/engine';
 import { logger } from '../utils/logger';
 import { pickModel, streamChat, spokeToSomeoneElse, summarizeTerminal } from './llm';
 import { TerminalBriefs } from './briefs';
+import { VoiceIdSidecar, voiceIdAvailable } from './voiceid';
 import { RemMemory } from './memory';
 import { RemSession, type RemOut } from './session';
 import { SpeechTracker } from './speaking';
@@ -149,6 +150,16 @@ const briefs = new TerminalBriefs({
 let dictionary: { prompt(): string; fix(t: string): string } = { prompt: () => '', fix: (t) => t };
 export function setRemDictionary(d: typeof dictionary): void { dictionary = d; }
 
+/** His voice print, one process for every connection (started on first use; off without the model). */
+let voiceId: VoiceIdSidecar | null | undefined;
+function sharedVoiceId(): VoiceIdSidecar | null {
+  if (voiceId === undefined) {
+    voiceId = voiceIdAvailable() ? new VoiceIdSidecar({ log: (m) => logger.warn(m) }) : null;
+    logger.info(`[rem] voice id ${voiceId ? 'on' : 'off (model or sherpa-onnx missing)'}`);
+  }
+  return voiceId;
+}
+
 /** One Silero process for every connection (started on first use). */
 let vad: VadSidecar | null | undefined;
 function sharedVad(): VadSidecar | null {
@@ -160,6 +171,7 @@ function realListener(send: (m: Out) => void, heard: (text: string) => void, ctl
   return new RemListener({
     openPcm: () => new AdtsPcm((bytes) => decodeToFloat32(bytes, 'adts')),
     vad: sharedVad(),
+    voice: sharedVoiceId(),
     transcribe: (samples) => whisperTranscribe(encodeWav(samples, 16000).toString('base64'), { prompt: dictionary.prompt() }),
     fix: (t) => dictionary.fix(t),
     send: (m) => send(m as unknown as Out),

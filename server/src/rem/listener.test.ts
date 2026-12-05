@@ -383,3 +383,62 @@ test('Jede Rem-Aufnahme steht im Log: Start und Ende mit Bytes', async () => {
   assert.ok(logs.some((m) => m === '[rem] ears: rem-log started (ptt)'), logs.join('\n'));
   assert.ok(logs.some((m) => /^\[rem\] ears: rem-log ended \(\d+ bytes/.test(m)), logs.join('\n'));
 });
+
+// 05.12.: the phone hears the room — other voices became "his" sentences. His voice print decides.
+function voiceFake(score: number | null) {
+  const learned: number[] = [];
+  return { learned, score: async () => score, learn: (p: Float32Array) => { learned.push(p.length); } };
+}
+
+test('Stimme: fremde Stimme (Kollege, Fernseher) wird nicht beantwortet', async () => {
+  const voice = voiceFake(0.05);
+  const { l, sent, heard, logs, stream } = setup({ voice });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-v1', format: 'adts', mode: 'free' } });
+  await stream('rem-v1', frames([5, 10], [90, 40], [5, 30]));
+  assert.deepEqual(heard, []);
+  assert.ok(logs.some((m) => /not his voice \(0\.05/.test(m)), logs.join('\n'));
+  assert.equal(of(sent, 'rem:partial').at(-1)?.text, '', 'die angezeigte Zeile wird geleert');
+});
+
+test('Stimme: seine Stimme zählt, und das Profil lernt aus klaren Treffern', async () => {
+  const voice = voiceFake(0.72);
+  const { l, heard, logs, stream } = setup({ voice });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-v2', format: 'adts', mode: 'free' } });
+  await stream('rem-v2', frames([5, 10], [90, 40], [5, 30]));
+  assert.equal(heard.length, 1);
+  assert.equal(voice.learned.length, 1);
+  assert.ok(logs.some((m) => /heard .*voice 0\.72/.test(m)), logs.join('\n'));
+});
+
+test('Stimme: Halten (ptt) und zu kurze Stücke werden nie geprüft', async () => {
+  let asked = 0;
+  const voice = { score: async () => { asked++; return 0.0; }, learn: () => {} };
+  const { l, heard, stream, total } = setup({ voice });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-v3', format: 'adts', mode: 'ptt' } });
+  await stream('rem-v3', frames([5, 5], [90, 40], [5, 5]));
+  l.handle({ type: 'dictation:end', payload: { id: 'rem-v3', totalBytes: total() } });
+  await l.idle();
+  assert.equal(asked, 0);
+  assert.equal(heard.length, 1);
+});
+
+test('Stimme: Echo-Tor nicht scharf, aber SEINE Stimme über ihrer → sie wird unterbrochen und er beantwortet', async () => {
+  let interrupts = 0;
+  const gate = gateFake(false);
+  const { l, sent, heard, logs, stream } = setup({ speaking: () => 'Game Build ist fertig.', interrupt: () => { interrupts++; }, gate, voice: voiceFake(0.7) });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-v4', format: 'adts', mode: 'free' } });
+  await stream('rem-v4', frames([5, 10], [90, 40], [5, 30]));
+  assert.equal(interrupts, 1);
+  assert.equal(heard.length, 1);
+  assert.equal(of(sent, 'rem:speech_started').length, 1);
+  assert.ok(logs.some((m) => /his voice over hers/.test(m)), logs.join('\n'));
+});
+
+test('Stimme: Echo-Tor scharf, aber nicht seine Stimme über ihrer → sie redet weiter', async () => {
+  let interrupts = 0;
+  const { l, heard, stream } = setup({ speaking: () => 'Game Build ist fertig.', interrupt: () => { interrupts++; }, gate: armedGate(), voice: voiceFake(0.38) });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-v5', format: 'adts', mode: 'free' } });
+  await stream('rem-v5', frames([5, 10], [90, 40], [5, 30]));
+  assert.equal(interrupts, 0, 'unsicher (0,38): unterbricht nicht');
+  assert.equal(heard.length, 1, 'wird aber beantwortet');
+});
