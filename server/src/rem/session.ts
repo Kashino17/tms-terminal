@@ -10,10 +10,10 @@
  */
 import { LlmOffline, type ChatMsg, type LlmEvent, type ToolCall, type ToolSpec } from './llm';
 import type { RemMemory } from './memory';
-import { systemPrompt } from './persona';
+import { systemPrompt, situation } from './persona';
 import type { RemTerminal, RemTermState, TerminalBoard } from './terminals';
 import { normName, likeness } from './terminals';
-import { langOf, langRuns, sayNumbers, SentenceStream, speakable, splitActions, claimsGone, claimsAction, claimsMachine, forwardIntent, echoOfRecent } from './text';
+import { langOf, langRuns, sayNumbers, SentenceStream, speakable, splitActions, claimsGone, claimsAction, claimsMachine, forwardIntent, echoOfRecent, showIntent, claimsShow } from './text';
 import { runTool, sendWords, TOOL_SPECS, type RemCard, type RemPanel, type ToolCtx } from './tools';
 
 export const LOOK_AHEAD = 2;
@@ -49,6 +49,8 @@ export interface RemDeps {
   llm(req: { model: string; messages: ChatMsg[]; tools: ToolSpec[]; signal: AbortSignal }): AsyncIterable<LlmEvent>;
   /** A heard sentence clearly meant for someone else (people in his room, a call, TV)? */
   elsewhere?(model: string, context: string, heard: string): Promise<boolean>;
+  /** What happened in a terminal lately, in 1–2 sentences (the hub keeps it fresh). */
+  brief?(id: string): string | null;
   synth(text: string, opts: { ref?: string; refText?: string; lang?: 'german' | 'russian'; leadMs?: number }): Promise<{ audio: Buffer; ms: number; envelope: number[] }>;
   voice: { ref: string; refText: string };
   board: TerminalBoard;
@@ -85,7 +87,14 @@ interface Turn {
   about?: RemTerminal;
   /** The model judged the sentence not meant for her ([still]): no voice, nothing kept. */
   silent?: boolean;
+  /** When his sentence arrived (for the log: sentence → first sound). */
+  heardAt?: number;
+  /** A panel went up this turn (no second one from her "ich zeig's dir"). */
+  shown?: boolean;
 }
+
+/** The model reads only the newest messages: fast, and old lines pull her tone back less. */
+const MODEL_HISTORY = 12;
 
 /** Her answer when a sentence was not meant for her (he talks to someone else, background voices). */
 const STILL_RE = /^\W*still\W*$/i;
@@ -121,6 +130,8 @@ const ACTION_TOOLS = new Set(['approve', 'choose', 'send_words']);
 const OFFER_TTL_MS = 3 * 60_000;
 const OFFER_RE = /\b(soll ich|willst du,? dass ich|möchtest du,? dass ich)\b[^?]{0,80}\b(sag\w*|ausricht\w*|weiterleit\w*|schick\w*|send\w*|drück\w*|antwort\w*|bestätig\w*|freigeb\w*|zustimm\w*|loslegen)\b[^?]*\?/i;
 function offerIn(spoken: string): boolean { return OFFER_RE.test(spoken); }
+/** "Soll ich dir zeigen, was er macht?" — a yes opens it (the server does, not the model). */
+const SHOW_OFFER_RE = /\b(soll ich|willst du|möchtest du|magst du)\b[^?]{0,80}\b(zeig\w*|aufmach\w*|öffn\w*|anzeig\w*|sehen|anschau\w*)\b[^?]*\?/i;
 /** "Ja", "Ja, bitte", "Klar, mach" — a plain yes, nothing of his own to send along. */
 function isShortYes(t: string): boolean {
   return YES_RE.test(t) && t.split(/\s+/).length <= 4 && !/\b(nein|nicht|aber|warte|erst)\b/i.test(t);
@@ -151,6 +162,9 @@ export class RemSession {
   private offer: { terminal: string; at: number } | null = null;
   /** The terminal the talk is about: "sag ihm noch …" goes there. */
   private focus: { id: string; at: number } | null = null;
+  /** She offered to show a terminal; his short yes opens it. */
+  private showOffer: { terminal: string; at: number } | null = null;
+  private yesToShow: string | null = null;
   /** What she said lately (for her own voice coming back through the mic). */
   private said: Array<{ at: number; text: string }> = [];
   private offBoard: () => void;
@@ -188,6 +202,9 @@ export class RemSession {
     if (opts.voice && echoOfRecent(t, this.said.map((x) => x.text))) { this.log('[rem] heard her own words — dropped'); return; }
     const offer = this.offer;
     this.offer = null;
+    const showOffer = this.showOffer;
+    this.showOffer = null;
+    if (showOffer && this.nowMs() - showOffer.at < OFFER_TTL_MS && isShortYes(t)) this.yesToShow = showOffer.terminal;
     // A short yes to what Rem just offered is carried out here, not by the model: the
     // small model answered "Ja, bitte." with a made-up "done" (field test 05.12.).
     if (offer && this.nowMs() - offer.at < OFFER_TTL_MS && isShortYes(t)) {
@@ -197,17 +214,54 @@ export class RemSession {
     // "Sag Truscon …", "Sag ihm, dass …": sent here, not by the model — it invented the start word
     // and nothing went out (field 05.12.). The countdown on the phone still lets him stop it.
     // A name only when the words really are it ("Truscon die Tests" is not a misheard "Truscon").
-    const fw = forwardIntent(t, (n) => {
-      const hit = this.deps.board.find(n);
-      if (!hit) return null;
-      const a = normName(n), b = normName(hit.name);
-      return a === b || likeness(a, b) >= 0.8 ? hit : null;
-    });
+    const fw = forwardIntent(t, (n) => this.strictFind(n));
     if (fw) {
       const target = fw.target === 'focus' ? this.focusTerminal() : fw.target;
       if (target) return this.forward(target, fw.message, t);
     }
     this.startTurn(t, true, undefined, opts.voice === true);
+  }
+
+  /** A terminal only when the words really are its name (misheard a little at most). */
+  private strictFind(n: string): RemTerminal | null {
+    const hit = this.deps.board.find(n);
+    if (!hit) return null;
+    const a = normName(n), b = normName(hit.name);
+    return a === b || likeness(a, b) >= 0.8 ? hit : null;
+  }
+
+  /**
+   * "Zeig mir …" (or a yes to her offer to show): the panel goes up here, before the model,
+   * which then only talks about it. Returns a note for the model, or 'done' (closed, nothing to say).
+   */
+  private async showFirst(turn: Turn, text: string): Promise<string | 'done'> {
+    const yes = this.yesToShow;
+    this.yesToShow = null;
+    const intent = yes ? { kind: 'terminal' as const, target: this.deps.board.list().find((x) => x.id === yes) ?? 'focus' as const } : showIntent(text, (n) => this.strictFind(n));
+    if (!intent) return '';
+    if (intent.kind === 'close') {
+      this.deps.send({ type: 'rem:panel', payload: { kind: 'close' } });
+      this.log(`[rem] turn ${turn.id}: show → close`);
+      turn.shown = true;
+      this.voice(turn, 'Mhm.');
+      return 'done';
+    }
+    if (intent.kind === 'overview') {
+      this.deps.send({ type: 'rem:panel', payload: { kind: 'overview' } });
+      this.log(`[rem] turn ${turn.id}: show → overview`);
+      turn.shown = true;
+      return '(Vom System schon erledigt: Die Übersicht aller Terminals ist jetzt auf seinem Bildschirm offen. Sag nicht, dass du sie öffnest – sag kurz, was davon gerade wichtig ist.)';
+    }
+    const t = intent.target === 'focus' ? this.focusTerminal() : intent.target;
+    if (!t) return '';
+    const r = await runTool({ id: `s${turn.id}`, name: 'screen', args: JSON.stringify({ terminal: t.name }) }, { ...this.deps.toolBase, utterance: text, userSaidYes: false, confirm: async () => false });
+    turn.about = t;
+    turn.toolsUsed = true;
+    if (!r.ui?.panel) return `(Vom System: Den Bildschirm von „${t.name}“ kann ich gerade nicht öffnen – ${r.result} Sag ihm das kurz.)`;
+    this.deps.send({ type: 'rem:panel', payload: r.ui.panel });
+    turn.shown = true;
+    this.log(`[rem] turn ${turn.id}: show → ${t.name}`);
+    return `(Vom System schon erledigt: „${t.name}“ ist jetzt auf seinem Bildschirm offen. Sag nicht, dass du es öffnest – sag kurz, was dort los ist. Bildschirm:\n${r.result.slice(-2500)})`;
   }
 
   /** The terminal being talked about; with just one open, that one. */
@@ -313,6 +367,7 @@ export class RemSession {
 
   private startTurn(text: string, fromUser: boolean, fallback?: string, voice = false): void {
     const turn = this.newTurn();
+    turn.heardAt = this.nowMs();
     void this.runTurn(turn, text, fromUser, fallback, voice).catch((e) => this.log(`[rem] turn ${turn.id} crashed: ${(e as Error)?.message ?? e}`));
   }
 
@@ -340,12 +395,19 @@ export class RemSession {
     }
     this.log(`[rem] turn ${turn.id} start (${fromUser ? `user, ${text.length} chars` : 'note'}, ${model})`);
 
+    turn.heardAt ??= this.nowMs();
+    const note = fromUser ? await this.showFirst(turn, text) : '';
+    if (!live()) return;
+    if (note === 'done') { if (fromUser) this.deps.memory.add({ role: 'user', content: text }); return this.finish(turn); }
     const user: ChatMsg = { role: 'user', content: text };
+    const now = this.deps.now?.() ?? new Date();
     const messages: ChatMsg[] = [
-      { role: 'system', content: systemPrompt(this.deps.now?.() ?? new Date(), this.deps.board.list()) },
+      // Unchanged turn to turn: LM Studio reuses it (and the history after it) from its cache.
+      { role: 'system', content: systemPrompt() },
       // An old "that terminal is gone" is stale by definition — fed back, the model repeats it.
-      ...this.deps.memory.load().filter((m) => !(m.role === 'assistant' && (claimsGone(String(m.content ?? '')) || claimsMachine(String(m.content ?? ''))))),
-      user,
+      ...this.deps.memory.load().slice(-MODEL_HISTORY).filter((m) => !(m.role === 'assistant' && (claimsGone(String(m.content ?? '')) || claimsMachine(String(m.content ?? ''))))),
+      // What changes (clocks, terminals, their latest state) goes last, in front of his words.
+      { role: 'user', content: `${situation(now, this.deps.board.list(), (id) => this.deps.brief?.(id) ?? null)}\n\n${text}${note ? `\n\n${note}` : ''}` },
     ];
     if (fromUser) this.deps.memory.add(user);
     const ctx: ToolCtx = {
@@ -409,7 +471,7 @@ export class RemSession {
           const r = await runTool(call, ctx);
           if (!live()) return;
           if (r.ui?.card) this.deps.send({ type: 'rem:card', payload: r.ui.card });
-          if (r.ui?.panel) this.deps.send({ type: 'rem:panel', payload: r.ui.panel });
+          if (r.ui?.panel) { this.deps.send({ type: 'rem:panel', payload: r.ui.panel }); turn.shown = true; }
           messages.push({ role: 'tool', content: r.result, tool_call_id: call.id });
         }
         // Already answered and only put something on screen: another round would just say it again.
@@ -473,7 +535,11 @@ export class RemSession {
         // The voice reads digits badly; the subtitle keeps them.
         const out = await this.deps.synth(lang === 'german' ? sayNumbers(speech) : speech, { ref: this.deps.voice.ref, refText: this.deps.voice.refText, lang, ...(leadMs ? { leadMs } : {}) });
         if (this.turn !== turn) return;
-        if (!turn.spokeAny) { turn.spokeAny = true; this.setState('speak'); }
+        if (!turn.spokeAny) {
+          turn.spokeAny = true;
+          this.setState('speak');
+          if (turn.heardAt) this.log(`[rem] turn ${turn.id} first sound +${this.nowMs() - turn.heardAt} ms`);
+        }
         (turn.texts ??= [])[seq] = speech;
         this.deps.send({ type: 'rem:speech', payload: { turn: turn.id, seq, text: speech, lang, audio: out.audio.toString('base64'), ms: out.ms, envelope: out.envelope, last: false } });
         turn.seq++;
@@ -492,6 +558,14 @@ export class RemSession {
     this.deps.send({ type: 'rem:speech', payload: { turn: turn.id, seq: turn.seq, text: '', lang: 'german', audio: '', ms: 0, envelope: [], last: true } });
     this.turn = null;
     this.offer = offerIn(turn.spoken) && turn.about ? { terminal: turn.about.id, at: this.nowMs() } : null;
+    const offeredShow = SHOW_OFFER_RE.test(turn.spoken);
+    const about = turn.about ?? this.focusTerminal();
+    this.showOffer = offeredShow && about ? { terminal: about.id, at: this.nowMs() } : null;
+    // "Ich zeig's dir" without a panel (field 05.12.): the server shows what she meant.
+    if (!turn.shown && !offeredShow && claimsShow(turn.spoken) && about) {
+      const r = await runTool({ id: `c${turn.id}`, name: 'screen', args: JSON.stringify({ terminal: about.name }) }, { ...this.deps.toolBase, utterance: '', userSaidYes: false, confirm: async () => false });
+      if (r.ui?.panel) { this.deps.send({ type: 'rem:panel', payload: r.ui.panel }); turn.shown = true; this.log(`[rem] turn ${turn.id}: said she shows — opened ${about.name}`); }
+    }
     this.setFocus(turn.about);
     this.log(`[rem] turn ${turn.id} done (${turn.seq} pieces)`);
     this.setState('listen');

@@ -75,6 +75,26 @@ export async function spokeToSomeoneElse(model: string, context: string, heard: 
   }
 }
 
+const BRIEF_SYS = `Du fasst für eine Assistentin zusammen, was in einem Terminal zuletzt passiert ist (dort arbeitet meist eine KI wie Claude für den Nutzer).
+Schreib höchstens 2 kurze Sätze auf Deutsch: was zuletzt erledigt oder herausgefunden wurde (mit den wichtigen Zahlen und Namen), und was gerade läuft oder worauf es wartet (Freigabe, Frage, Test).
+Keine Pfade, keine Befehle, kein Markdown, keine Einleitung.`;
+
+/** "Lagebild" for one terminal: its log and screen in ≤ 2 sentences (a parallel slot of LM Studio). */
+export async function summarizeTerminal(model: string, name: string, text: string, signal: AbortSignal, fetchImpl: typeof fetch = fetch): Promise<string> {
+  const res = await fetchImpl(`${LMSTUDIO}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model, temperature: 0.2, reasoning_effort: 'none', max_tokens: 110,
+      messages: [{ role: 'system', content: BRIEF_SYS }, { role: 'user', content: `Terminal „${name}“:\n\n${text}` }],
+    }),
+    signal,
+  });
+  if (!res.ok) throw new Error(`LM Studio ${res.status}`);
+  const j = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+  return j.choices?.[0]?.message?.content ?? '';
+}
+
 export async function* streamChat(
   req: { model: string; messages: ChatMsg[]; tools: ToolSpec[]; signal: AbortSignal },
   fetchImpl: typeof fetch = fetch,

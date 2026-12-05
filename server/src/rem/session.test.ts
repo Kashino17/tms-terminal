@@ -402,3 +402,60 @@ test('gesprochener Satz an jemand anderen (Prüfung sagt „ja“): keine Antwor
   assert.deepEqual(asked, ['Ja Mama, ich komm gleich runter zum Essen.'], 'getippt: keine Prüfung');
   assert.match(speech(out).map((p) => p.text).join(' '), /ich bin da/);
 });
+
+// 05.12.: time + terminals inside the system text made LM Studio re-read ~4,300 tokens (2.4 s) on 89 turns.
+test('System-Text bleibt von Zug zu Zug gleich; Uhrzeit, Terminals und Stand stehen vor seinem Satz; gespeichert wird nur sein Satz', async () => {
+  let t = new Date('2026-12-06T10:00:00Z');
+  const { s, out, seen } = setup([[{ type: 'text', delta: 'Eins.' }], [{ type: 'text', delta: 'Zwei.' }]], {
+    now: () => t,
+    brief: (id) => (id === 'p1' ? 'Parser umgebaut, Tests grün.' : null),
+  });
+  const mem = (s as unknown as { deps: RemDeps }).deps.memory;
+  s.open(); s.hear('Was läuft?'); await done(out);
+  t = new Date('2026-12-06T10:07:00Z'); out.length = 0;
+  s.hear('Und jetzt?'); await done(out);
+  assert.equal(seen[0][0].content, seen[1][0].content, 'System-Text unverändert');
+  const last = String(seen[1].at(-1)?.content);
+  assert.match(last, /Lage jetzt/);
+  assert.match(last, /Pinterest Scraper .*\n\s+Stand: Parser umgebaut, Tests grün\./);
+  assert.match(last, /Und jetzt\?$/);
+  assert.deepEqual(mem.load().filter((m) => m.role === 'user').map((m) => m.content), ['Was läuft?', 'Und jetzt?']);
+});
+
+// 05.12.: "ich zeig's dir" — and nothing opened. Showing is done by the server, not the model.
+const scr = { screen: async () => ({ rows: ['$ npm test', '✓ 42 Tests grün'] }) } as unknown as Partial<RemDeps['toolBase']>;
+const panels = (out: RemOut[]) => out.filter((m) => m.type === 'rem:panel').map((m) => m.payload as { kind: string; name?: string });
+
+test('„Zeig mir den Pinterest Scraper“: Paneel geht vor dem Modell auf; das Modell weiß es und sieht den Bildschirm', async () => {
+  const { s, out, seen } = setup([[{ type: 'text', delta: 'Alle Tests grün.' }]], { toolBase: scr });
+  s.open(); s.hear('Zeig mir den Pinterest Scraper.'); await done(out);
+  assert.deepEqual(panels(out).map((p) => [p.kind, p.name]), [['terminal', 'Pinterest Scraper']]);
+  const last = String(seen[0].at(-1)?.content);
+  assert.match(last, /schon erledigt.*Pinterest Scraper.*offen/s);
+  assert.match(last, /42 Tests grün/);
+});
+
+test('„Ja“ auf ihr „Soll ich dir zeigen …?“ öffnet das Terminal — nichts wird ans Terminal gesendet', async () => {
+  let pasted = 0;
+  const { s, out } = setup([[{ type: 'text', delta: 'Der Scraper ist fertig. Soll ich dir zeigen, was er gerade macht?' }], [{ type: 'text', delta: 'Da, alles grün.' }]], { toolBase: { ...scr, paste: async () => { pasted++; return true; } } });
+  s.open(); s.hear('Was macht der Scraper?'); await done(out);
+  out.length = 0;
+  s.hear('Ja.'); await done(out);
+  assert.deepEqual(panels(out).map((p) => p.name), ['Pinterest Scraper']);
+  assert.equal(pasted, 0);
+  assert.ok(!out.some((m) => m.type === 'rem:confirm'));
+});
+
+test('Sie sagt „ich zeig’s dir“ ohne Werkzeug → der Server öffnet das Terminal, um das es ging', async () => {
+  const { s, out } = setup([[{ type: 'text', delta: "Moment, ich zeig's dir." }]], { toolBase: scr });
+  s.open(); s.hear('Was ist beim Scraper los?'); await done(out);
+  await settle();
+  assert.deepEqual(panels(out).map((p) => p.name), ['Pinterest Scraper']);
+});
+
+test('„Mach das wieder zu“ schließt ohne Modell', async () => {
+  const { s, out, seen } = setup([], { toolBase: scr });
+  s.open(); s.hear('Mach das wieder zu.'); await done(out);
+  assert.deepEqual(panels(out).map((p) => p.kind), ['close']);
+  assert.equal(seen.length, 0);
+});

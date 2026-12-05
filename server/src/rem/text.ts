@@ -330,3 +330,62 @@ export function echoOfRecent(heard: string, said: string[]): boolean {
   const n = h.length - 1;
   return hit >= Math.min(4, n) && hit / n >= 0.35;
 }
+
+const SH_LEAD = FW_LEAD;
+const SH_VERB = /^(?:zeig|zeige|zeigst|öffne|öffnest|oeffne|mach|machst|lass|kann ich|will ich|darf ich)(?=[\s,:!?.]|$)/i;
+const SH_ASK = /^(?:(?:rem|also|okay|ok|gut|so|und|dann|ja|hey)[\s,.!]+)*(?:kannst|könntest|würdest|magst|willst)\s+du\s+(.*)$/i;
+const SH_INF = /\b(?:zeigen|anzeigen|aufmachen|öffnen|aufrufen)\b/i;
+const SH_OVERVIEW = new Set(['alle', 'alles', 'übersicht', 'uebersicht', 'terminals', 'überblick', 'ueberblick']);
+const SH_CLOSE = /^(?:(?:rem|okay|ok|gut|danke|so|und)[\s,.!]+)*(?:mach(?:\s+(?:das|es|den|die))?\s+(?:wieder\s+)?zu|schließ(?:e)?(?:\s+(?:das|es|den|die))?(?:\s+wieder)?|weg\s+damit|kannst\s+zumachen)\b/i;
+// Words that only point at what is being talked about ("zeig mal", "mach das auf").
+const SH_POINT = new Set(['mir', 'mal', 'uns', 'das', 'es', 'den', 'die', 'dem', 'der', 'bitte', 'doch', 'kurz', 'auf', 'sehen', 'mich', 'ihn', 'da', 'dort', 'hier', 'jetzt', 'bildschirm', 'terminal', 'screen', 'gerade', 'noch', 'einmal', 'schnell', 'was', 'wie', 'aussieht', 'los', 'ist', 'macht', 'passiert', 'gibt', 'abgeht', 'läuft', 'tut', 'im', 'in', 'bei', 'beim', 'vom', 'von', 'an', 'drauf', 'rein', 'hin']);
+
+export type ShowIntent<T> = { kind: 'overview' } | { kind: 'close' } | { kind: 'terminal'; target: T | 'focus' };
+
+/**
+ * "Zeig mir Truscon", "Mach mal die Übersicht auf", "Lass mal sehen, was der Scraper macht":
+ * read here, not by the model — she said "ich zeig's dir" and nothing opened (field 05.12.).
+ * A terminal name only through `resolve` (strict); without a name, only when the rest of the
+ * sentence just points ("zeig mal", "mach das auf") — "Zeig mir ein Wort" stays the model's.
+ */
+export function showIntent<T>(utterance: string, resolve: (name: string) => T | null): ShowIntent<T> | null {
+  const u = utterance.trim();
+  if (SH_CLOSE.test(u)) return { kind: 'close' };
+  let verb: string;
+  let tail: string;
+  // "Kannst du mir Truscon zeigen?" — the verb comes last.
+  const ask = SH_ASK.exec(u);
+  if (ask && SH_INF.test(ask[1])) {
+    verb = 'zeig';
+    tail = ask[1].replace(SH_INF, ' ');
+  } else {
+    const rest = u.replace(SH_LEAD, '');
+    const m = SH_VERB.exec(rest);
+    if (!m) return null;
+    verb = m[0].toLowerCase();
+    tail = rest.slice(m[0].length);
+  }
+  const toks = tail.toLowerCase().replace(/[!?.,:]/g, ' ').split(/\s+/).filter(Boolean);
+  // "mach" and "lass" show only with "auf" / "sehen": "Mach weiter" is a forward, not a panel.
+  if (/^mach/.test(verb) && !toks.includes('auf')) return null;
+  if (/^(lass|kann ich|will ich|darf ich)/.test(verb) && !toks.some((w) => /^sehen|^anschauen|^angucken/.test(w))) return null;
+  // Name candidates: up to 4 words, never across a comma.
+  const parts = tail.split(',').map((p) => p.replace(/[!?.:]/g, ' ').split(/\s+/).filter(Boolean));
+  for (const words of parts) {
+    for (let len = Math.min(4, words.length); len >= 1; len--) {
+      for (let i = 0; i + len <= words.length; i++) {
+        const cand = words.slice(i, i + len);
+        if (cand.every((w) => SH_POINT.has(w.toLowerCase()))) continue;
+        const hit = resolve(cand.join(' '));
+        if (hit) return { kind: 'terminal', target: hit };
+      }
+    }
+  }
+  if (toks.some((w) => SH_OVERVIEW.has(w))) return { kind: 'overview' };
+  if (toks.every((w) => SH_POINT.has(w))) return { kind: 'terminal', target: 'focus' };
+  return null;
+}
+
+const SHOW_CLAIM_RE = /\b(?:ich\s+zeig(?:e|'s|s)?\b|zeig(?:e)?\s+ich\b|ich\s+(?:mach|öffne)(?:\s+(?:dir|es|das|den|ihn|die))*\s+(?:auf|mal)\b|ich\s+öffne\b|hier\s+siehst\s+du\b|schau\s+(?:mal\s+)?(?:hier|rein)\b|hab(?:e)?\s+(?:dir\s+)?(?:\S+\s+){0,3}(?:geöffnet|aufgemacht)\b)/i;
+/** "Ich zeig's dir", "Schau mal hier": she says she shows something (the server then really does). */
+export function claimsShow(sentence: string): boolean { return SHOW_CLAIM_RE.test(sentence); }

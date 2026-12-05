@@ -151,3 +151,36 @@ test('echoOfRecent: ihre eigenen Worte aus dem Lautsprecher (Feld 05.12.), seine
   assert.equal(echoOfRecent('Ja, es ist gut so, schick es ab.', said), false);
   assert.equal(echoOfRecent('Ja.', said), false);
 });
+
+test('showIntent: „Zeig mir …“ öffnet das Paneel ohne Modell', async () => {
+  const { showIntent } = await import('./text');
+  const names = ['Truscon', 'Pinterest Scraper', 'Rems room'];
+  const r = (n: string) => names.find((x) => x.toLowerCase() === n.toLowerCase()) ?? null;
+  assert.deepEqual(showIntent('Zeig mir mal Truscon.', r), { kind: 'terminal', target: 'Truscon' });
+  assert.deepEqual(showIntent('Rem, zeig mir den Pinterest Scraper', r), { kind: 'terminal', target: 'Pinterest Scraper' });
+  assert.deepEqual(showIntent('Kannst du mal Truscon aufmachen?', r), { kind: 'terminal', target: 'Truscon' });
+  assert.deepEqual(showIntent('Kannst du mir zeigen, was im Terminal abgeht?', r), { kind: 'terminal', target: 'focus' });
+  assert.deepEqual(showIntent('Kannst du mir das mal kurz zeigen?', r), { kind: 'terminal', target: 'focus' });
+  assert.deepEqual(showIntent('Kannst du mir sagen, was Truscon macht?', r), null);
+  assert.deepEqual(showIntent('Mach mal Truscon auf.', r), { kind: 'terminal', target: 'Truscon' });
+  assert.deepEqual(showIntent('Lass mal sehen, was Truscon macht.', r), { kind: 'terminal', target: 'Truscon' });
+  assert.deepEqual(showIntent('Zeig mal.', r), { kind: 'terminal', target: 'focus' });
+  assert.deepEqual(showIntent('Okay, zeig mir das mal.', r), { kind: 'terminal', target: 'focus' });
+  assert.deepEqual(showIntent('Zeig mir alle Terminals.', r), { kind: 'overview' });
+  assert.deepEqual(showIntent('Mach die Übersicht auf.', r), { kind: 'overview' });
+  assert.deepEqual(showIntent('Mach das wieder zu.', r), { kind: 'close' });
+  assert.deepEqual(showIntent('Zeig mir ein Wort auf Russisch.', r), null, 'Lernkarte bleibt beim Modell');
+  assert.deepEqual(showIntent('Mach weiter.', r), null);
+  assert.deepEqual(showIntent('Sag Truscon, er soll weitermachen.', r), null);
+});
+
+test('claimsShow: angekündigtes Zeigen erkennen, Angebote nicht', async () => {
+  const { claimsShow } = await import('./text');
+  assert.ok(claimsShow("Moment, ich zeig's dir."));
+  assert.ok(claimsShow('Zeig ich dir gleich.'));
+  assert.ok(claimsShow('Schau mal hier, Kadir-kun.'));
+  assert.ok(claimsShow('Ich mach dir das mal auf.'));
+  assert.ok(claimsShow('Hab dir Truscon aufgemacht.'));
+  assert.ok(!claimsShow('Soll ich dir zeigen, was er macht?'));
+  assert.ok(!claimsShow('Der Parser läuft noch.'));
+});

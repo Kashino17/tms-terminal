@@ -12,7 +12,8 @@ import { classifyScreen } from '../notifications/prompt.classifier';
 import { readAnswers } from '../reader';
 import { prewarmVoice, remVoicePaths, synthesize } from '../voice/engine';
 import { logger } from '../utils/logger';
-import { pickModel, streamChat, spokeToSomeoneElse } from './llm';
+import { pickModel, streamChat, spokeToSomeoneElse, summarizeTerminal } from './llm';
+import { TerminalBriefs } from './briefs';
 import { RemMemory } from './memory';
 import { RemSession, type RemOut } from './session';
 import { SpeechTracker } from './speaking';
@@ -94,10 +95,11 @@ async function pollScreens(): Promise<void> {
     remBoard.notePrompt(s.id, classifyScreen(screen));
   }
   for (const id of polledVersion.keys()) if (!alive.has(id)) polledVersion.delete(id);
+  briefs.tick();
 }
 function roomsChanged(): void {
   if (openRooms.size && !pollTimer) { pollTimer = setInterval(() => { void pollScreens(); }, SCREEN_POLL_MS); pollTimer.unref?.(); void pollScreens(); }
-  if (!openRooms.size && pollTimer) { clearInterval(pollTimer); pollTimer = null; polledVersion.clear(); }
+  if (!openRooms.size && pollTimer) { clearInterval(pollTimer); pollTimer = null; polledVersion.clear(); briefs.stop(); }
 }
 
 let modelCache: { id: string | null; at: number } | null = null;
@@ -118,6 +120,30 @@ async function readRecap(sid: string): Promise<string> {
   const files = r.session?.files?.map((f) => f.path).slice(0, 15) ?? [];
   return `${r.cli ?? 'KI'}${r.open ? ' arbeitet noch' : ''}.\n\n${rounds.join('\n\n')}${files.length ? `\n\nGeänderte Dateien: ${files.join(', ')}` : ''}`;
 }
+
+/** The source for a brief: the CLI's own log (what was asked and answered) and the screen's end. */
+async function briefSource(sid: string): Promise<string> {
+  const recap = await readRecap(sid).catch(() => '');
+  const screen = await globalManager.getScreen(sid).catch(() => null);
+  const rows = (screen?.rows ?? []).map((r) => r.trimEnd()).filter((r) => r.trim()).slice(-25).join('\n');
+  const log = /^(Kein Verlauf|In diesem Terminal läuft keine KI)/.test(recap) ? '' : recap;
+  return `${log ? `${log.slice(-4000)}\n\n` : ''}${rows ? `Bildschirm jetzt:\n${rows}` : ''}`;
+}
+
+/** Rem's Lagebild: kept fresh while a room is open (pollScreens ticks it). */
+const briefs = new TerminalBriefs({
+  sessions: () => globalManager.listSessions().map((s) => s.id),
+  version: (id) => globalManager.screenVersion(id),
+  name: (id) => remBoard.find(id)?.name ?? id,
+  source: briefSource,
+  summarize: async (name, text, signal) => {
+    const m = await model();
+    if (!m) throw new Error('no model');
+    return summarizeTerminal(m, name, text, signal);
+  },
+  now: () => Date.now(),
+  log: (l) => logger.info(l),
+});
 
 /** The dictionary lives with the dictation (ws.handler); it hands it over at start-up. */
 let dictionary: { prompt(): string; fix(t: string): string } = { prompt: () => '', fix: (t) => t };
@@ -153,6 +179,7 @@ function realSession(send: (m: Out) => void, opts?: SessionOpts): SessionLike {
     model,
     llm: (req) => streamChat(req),
     elsewhere: (model, context, heard) => spokeToSomeoneElse(model, context, heard),
+    brief: (id) => briefs.get(id),
     synth: (text, opts) => synthesize(text, opts),
     voice: { ref: voice.ref, refText },
     board: remBoard,
