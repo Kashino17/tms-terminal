@@ -45,6 +45,10 @@ const MIN_SPEECH_SECS = 0.4;
 /** What Whisper writes on noise (trained on subtitled video). */
 const JUNK_RE = /untertitel|vielen dank fürs zuschauen|bis zum nächsten mal|copyright|♪/i;
 const MAX_BYTES = 8 * 1024 * 1024;
+/** A piece with less speech than this is not transcribed at all (Whisper fills silence with "Vielen Dank."). */
+const MIN_SPAN_SPEECH_SECS = 0.15;
+/** Of a silence, Whisper gets this much at each edge — on long silence it invents text ("Vielen Dank."). */
+const KEEP_EDGE_FRAMES = 5;
 /** The loudness fallback learns the room from the last 8 s. */
 const ENERGY_FRAMES = 250;
 /** After a hold is released the last bytes may still be on the way; then it ends with what is there. */
@@ -62,6 +66,8 @@ interface Utt {
   partials: number;
   lastPartialAt: number;
   lastSent: string;
+  /** The last live text's tail: what [tailFrom, tailTo) said — the final when nothing came after. */
+  tail: { from: number; to: number; text: string } | null;
 }
 
 interface Rec {
@@ -216,7 +222,8 @@ export class RemListener {
     r.status = 'processing';
     if (r.pttTimer) { clearTimeout(r.pttTimer); r.pttTimer = null; }
     r.work = r.work.then(async () => {
-      const s = await this.pass(r);
+      // Released: straight to the final text — a live text now would only make him wait.
+      const s = await this.pass(r, false);
       for (const ev of r.turns.endNow(r.vadAt / (RATE / 1000))) await this.onTurn(r, ev, s);
       r.status = 'done';
       r.doneAt = this.deps.now();
@@ -227,7 +234,7 @@ export class RemListener {
   }
 
   /** Rates the new audio, acts on starts and ends, refreshes the live text. */
-  private async pass(r: Rec): Promise<Float32Array> {
+  private async pass(r: Rec, live = true): Promise<Float32Array> {
     const s = await r.pcm.samples();
     const upto = Math.floor(s.length / FRAME) * FRAME;
     if (upto > r.vadAt) {
@@ -237,7 +244,7 @@ export class RemListener {
       r.probs.push(...probs);
       for (const ev of r.turns.feed(probs, atMs)) await this.onTurn(r, ev, s);
     }
-    if (r.utt && this.deps.now() - r.utt.lastPartialAt >= PARTIAL_MS) await this.partial(r, r.utt, s);
+    if (live && r.utt && this.deps.now() - r.utt.lastPartialAt >= PARTIAL_MS) await this.partial(r, r.utt, s);
     return s;
   }
 
@@ -270,7 +277,7 @@ export class RemListener {
     if (ev.type === 'start') {
       const now = this.deps.now();
       const from = Math.round(ev.fromMs * (RATE / 1000));
-      r.utt = { n: ++this.uttSeq, from, fixed: '', fixedTo: from, partials: 0, lastPartialAt: now, lastSent: '' };
+      r.utt = { n: ++this.uttSeq, from, fixed: '', fixedTo: from, partials: 0, lastPartialAt: now, lastSent: '', tail: null };
       this.out('rem:speech_started', { utt: r.utt.n });
       return;
     }
@@ -280,7 +287,9 @@ export class RemListener {
     this.out('rem:speech_stopped', { utt: u.n });
     const t0 = this.deps.now();
     const end = Math.min(Math.round(ev.atMs * (RATE / 1000)), s.length);
-    const tail = end - u.fixedTo >= MIN_SAMPLES ? await this.text(s.subarray(u.fixedTo, end)) : '';
+    // Nothing said since the last live text: it already is the final (no Whisper run, no wait).
+    const reuse = u.tail && u.tail.from === u.fixedTo && this.silentFrom(r, u.tail.to, end);
+    const tail = reuse ? u.tail!.text : await this.span(r, s, u.fixedTo, end);
     const text = join(u.fixed, tail);
     const speech = this.speechSecs(r, u.from, end);
     const why = speech < MIN_SPEECH_SECS ? 'too short' : !/\p{L}/u.test(text) ? 'no words' : JUNK_RE.test(text) ? 'noise text' : '';
@@ -301,10 +310,11 @@ export class RemListener {
     const end = Math.min(r.vadAt, s.length);
     const cut = this.pauseCut(r, u.fixedTo, end);
     if (cut !== null && cut - u.fixedTo >= MIN_SAMPLES) {
-      u.fixed = join(u.fixed, await this.text(s.subarray(u.fixedTo, cut)));
+      u.fixed = join(u.fixed, await this.span(r, s, u.fixedTo, cut));
       u.fixedTo = cut;
     }
-    const tail = end - u.fixedTo >= MIN_SAMPLES ? await this.text(s.subarray(u.fixedTo, end)) : '';
+    const tail = await this.span(r, s, u.fixedTo, end);
+    u.tail = { from: u.fixedTo, to: end, text: tail };
     if (r.utt !== u) return;   // ended meanwhile: the final says it
     const text = join(u.fixed, tail);
     u.partials++;
@@ -327,6 +337,40 @@ export class RemListener {
       run = 0;
     }
     return cut;
+  }
+
+  /** Text of a piece: nothing without speech in it, silences cut down before Whisper hears it. */
+  private async span(r: Rec, s: Float32Array, from: number, to: number): Promise<string> {
+    if (to - from < MIN_SAMPLES || this.speechSecs(r, from, to) < MIN_SPAN_SPEECH_SECS) return '';
+    return this.text(this.speechOnly(r, s, from, to));
+  }
+
+  /** The audio between two positions with every silence cut down to its edges. */
+  private speechOnly(r: Rec, s: Float32Array, from: number, to: number): Float32Array {
+    const keep: Array<[number, number]> = [];
+    const add = (a: number, b: number) => { if (b > a) { const last = keep.at(-1); if (last && last[1] === a) last[1] = b; else keep.push([a, b]); } };
+    let f = Math.floor(from / FRAME);
+    const fEnd = Math.ceil(to / FRAME);
+    const clip = (fr: number) => Math.min(Math.max(fr * FRAME, from), to);
+    while (f < fEnd) {
+      if (!(r.probs[f] < SILENCE_PROB)) { add(clip(f), clip(f + 1)); f++; continue; }
+      let g = f;
+      while (g < fEnd && r.probs[g] < SILENCE_PROB) g++;
+      if (g - f <= 2 * KEEP_EDGE_FRAMES) add(clip(f), clip(g));
+      else { add(clip(f), clip(f + KEEP_EDGE_FRAMES)); add(clip(g - KEEP_EDGE_FRAMES), clip(g)); }
+      f = g;
+    }
+    const n = keep.reduce((k, [a, b]) => k + b - a, 0);
+    const out = new Float32Array(n);
+    let at = 0;
+    for (const [a, b] of keep) { out.set(s.subarray(a, b), at); at += b - a; }
+    return out;
+  }
+
+  /** Not one frame of possible speech between two positions (a last syllable must not get lost). */
+  private silentFrom(r: Rec, from: number, to: number): boolean {
+    for (let f = Math.floor(from / FRAME); f < Math.ceil(to / FRAME); f++) if (!(r.probs[f] < SILENCE_PROB)) return false;
+    return true;
   }
 
   private speechSecs(r: Rec, from: number, to: number): number {

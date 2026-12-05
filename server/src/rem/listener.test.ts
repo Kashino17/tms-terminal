@@ -30,8 +30,10 @@ function setup(over: Partial<ListenerDeps> = {}) {
     openPcm: fakePcm,
     vad: fakeVad,
     transcribe: async (s) => {
-      let loud = 0, junk = false;
-      for (let i = 0; i + FRAME <= s.length; i += FRAME) { if (s[i] >= 0.5) loud++; if (Math.abs(s[i] - 0.77) < 1e-6) junk = true; }
+      // Counted per sample, not by stepping 512: the 300 ms lead-in is not frame-aligned.
+      let loudSamples = 0, junk = false;
+      for (let i = 0; i < s.length; i++) { if (s[i] >= 0.5) loudSamples++; if (Math.abs(s[i] - 0.77) < 1e-6) junk = true; }
+      const loud = Math.round(loudSamples / FRAME);
       if (junk) return 'Untertitel der Amara.org-Community';
       return loud ? `${Array(loud).fill('wort').join(' ')}.` : '';
     },
@@ -163,4 +165,71 @@ test('nur rem-Kennungen gehören dem Zuhörer', () => {
   assert.equal(l.handle({ type: 'dictation:start', payload: { id: 'rem-x', format: 'adts' } }), true);
   assert.equal(l.handle({ type: 'rem:ptt_end', payload: { id: 'rem-x' } }), true);
   assert.equal(l.handle({ type: 'rem:open', payload: {} }), false);
+});
+
+test('lange Stille geht nie an Whisper (dort erfindet es „Vielen Dank.“) — gekürzt auf kurze Lücken', async () => {
+  let longestSilence = 0;
+  const { l, stream, total, heard } = setup({
+    transcribe: async (s) => {
+      let run = 0, loud = 0;
+      for (let i = 0; i + FRAME <= s.length; i += FRAME) {
+        if (s[i] < 0.35) { run++; longestSilence = Math.max(longestSilence, run); } else { run = 0; loud++; }
+      }
+      return loud ? `${Array(loud).fill('wort').join(' ')}.` : '';
+    },
+  });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-s', format: 'adts', mode: 'ptt' } });
+  await stream('rem-s', frames([5, 20], [90, 20], [5, 180], [90, 15], [5, 10]));
+  l.handle({ type: 'dictation:end', payload: { id: 'rem-s', totalBytes: total() } });
+  await l.idle();
+  assert.equal(heard[0].split(' ').length, 35, 'beide Teile gehört');
+  assert.ok(longestSilence <= 10, `längste Stille an Whisper: ${longestSilence} Rahmen`);
+});
+
+test('ein Stück ganz ohne Sprache geht nie an Whisper (Rauschspitzen in einer Denkpause)', async () => {
+  const empty: number[] = [];
+  const { l, stream, total, heard } = setup({
+    transcribe: async (s) => {
+      let loud = 0;
+      for (let i = 0; i + FRAME <= s.length; i += FRAME) if (s[i] >= 0.5) loud++;
+      if (!loud) empty.push(s.length);
+      return loud ? `${Array(loud).fill('wort').join(' ')}.` : 'Vielen Dank.';
+    },
+  });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-p', format: 'adts', mode: 'ptt' } });
+  await stream('rem-p', frames([90, 20], [5, 20], [40, 1], [5, 20], [40, 1], [5, 20], [40, 1], [5, 20], [90, 15]));
+  l.handle({ type: 'dictation:end', payload: { id: 'rem-p', totalBytes: total() } });
+  await l.idle();
+  assert.deepEqual(empty, [], 'kein Whisper-Lauf ohne Sprache');
+  assert.ok(!/Vielen Dank/.test(heard[0]), heard[0]);
+});
+
+test('Loslassen → nur noch EIN Whisper-Lauf (kein Teiltext mehr davor)', async () => {
+  let calls = 0;
+  const { l, stream, total, deps } = setup();
+  const base = deps.transcribe;
+  deps.transcribe = async (s) => { calls++; return base(s); };
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-q', format: 'adts', mode: 'ptt' } });
+  await stream('rem-q', frames([90, 40]));
+  await new Promise((r) => setTimeout(r, 5));
+  const before = calls;
+  // a partial would be due now (the fake clock moved on): the release must not run it
+  (deps as { now: () => number }).now = () => 1e9;
+  l.handle({ type: 'dictation:end', payload: { id: 'rem-q', totalBytes: total() } });
+  await l.idle();
+  assert.equal(calls - before, 1);
+});
+
+test('nach dem letzten Teiltext nichts mehr gesagt → er ist das Endergebnis, ohne weiteren Whisper-Lauf', async () => {
+  let calls = 0;
+  const { l, stream, total, deps, heard } = setup();
+  const base = deps.transcribe;
+  deps.transcribe = async (s) => { calls++; return base(s); };
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-r', format: 'adts', mode: 'ptt' } });
+  await stream('rem-r', frames([90, 30], [5, 30]));   // speaks, then holds on in silence: live texts keep coming
+  const before = calls;
+  l.handle({ type: 'dictation:end', payload: { id: 'rem-r', totalBytes: total() } });
+  await l.idle();
+  assert.equal(calls - before, 0, 'der letzte Teiltext deckt alles ab');
+  assert.equal(heard[0].split(' ').length, 30);
 });
