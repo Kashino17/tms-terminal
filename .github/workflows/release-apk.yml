@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Galaxy Watch: TMS Terminal laeuft jetzt auch auf der Uhr. Diese Version macht das Handy zur Bruecke - ist die Uhr nicht im heimischen WLAN, spricht sie ueber Bluetooth und das Handy (Tailscale) mit dem Rechner. Ein auf der Uhr gestartetes Terminal erscheint sofort auch in der App." \
+            --notes "Rem Live: deine Sprach-Begleiterin. Der Rem-Knopf ueber der App oeffnet ihren Raum - du redest frei mit ihr, sie antwortet mit ihrer Stimme, Lippen und Untertitel. Sie behaelt alle Terminals auf Mac und Windows im Blick, sagt Bescheid, wenn etwas fertig ist oder auf dich wartet, drueckt Freigaben nur auf dein Ja, schickt deine Worte woertlich an ein Terminal (3 Sekunden Stopp), fasst Sitzungen zusammen und bringt dir Russisch bei. Links liest sie nie vor. Alles lokal (LM Studio + Stimme auf dem Mac) - der Mac-Server braucht dafuer ein Update." \
             --latest
