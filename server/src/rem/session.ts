@@ -91,7 +91,27 @@ interface Turn {
   heardAt?: number;
   /** A panel went up this turn (no second one from her "ich zeig's dir"). */
   shown?: boolean;
+  /** His spoken sentence this turn answers (he may go on: then it is merged, see hear()). */
+  heard?: string;
+  /** His sentence is in the memory (a merge takes it out again). */
+  userStored?: boolean;
+  /** A thinking sound ("Hm…") went out first: her answer drops its own leading "Hm". */
+  fillered?: boolean;
+  answerLogged?: boolean;
 }
+
+/** He talked over her a moment ago: she takes it up like a person, briefly. */
+const CUT_NOTE_MS = 20_000;
+const CUT_NOTE = '(Er ist dir eben ins Wort gefallen – völlig okay. Geh kurz und locker darauf ein („Ja, klar –“, „Okay, sag –“) und antworte dann auf das, was er jetzt sagt.)';
+/** He goes on speaking before she answers: within this time his words join the sentence. */
+const MERGE_MS = 15_000;
+/** No sound of hers this long after his sentence: a short thinking sound fills the gap. */
+const FILLER_MS = 800;
+/** Pre-voiced at room open, so they cost no voice time: for a question, for a statement. */
+export const FILLERS = { ask: ['Hmm, Moment.', 'Mhm, warte kurz.', 'Hm, lass mich schauen.'], tell: ['Mhm.', 'Ah, okay.', 'Ja, verstehe.'] } as const;
+const ASK_RE = /\?\s*$|^\W*(?:rem\W+)?(?:was|wie|wo|wann|warum|wieso|weshalb|wer|welche\w*|kannst|könntest|hast|ist|sind|gibt|weißt|meinst|soll|sollen)\b/i;
+/** Her answer's own leading "Hm, …" after a filler said it already. */
+const LEAD_HM_RE = /^(?:h+m+|m+h+m+|ah,? okay|okay|ja,? (?:klar|verstehe))\s*[,.…!]*\s+(?=\S)/i;
 
 /** The model reads only the newest messages: fast, and old lines pull her tone back less. */
 const MODEL_HISTORY = 12;
@@ -181,6 +201,7 @@ export class RemSession {
     if (this.open_) return;
     this.open_ = true;
     this.setState('listen');
+    this.warmFillers();
     if (greet) this.startTurn('(Der Nutzer hat gerade den Raum geöffnet. Begrüß ihn kurz und sag, was bei den Terminals anliegt.)', false);
   }
 
@@ -194,12 +215,22 @@ export class RemSession {
 
   /** What the user said (voice: from the mic) or typed. */
   hear(text: string, opts: { voice?: boolean } = {}): void {
-    const t = text.trim();
+    let t = text.trim();
     if (!t) return;
     // Her own words through the phone's speaker (field 05.12.: her sentence came back as his).
     const now = this.nowMs();
     this.said = this.said.filter((x) => now - x.at < ECHO_WINDOW_MS);
     if (opts.voice && echoOfRecent(t, this.said.map((x) => x.text))) { this.log('[rem] heard her own words — dropped'); return; }
+    // He went on talking while she was still thinking (the mic stays on now): one sentence,
+    // answered as a whole — not two answers, and not the first half's answer.
+    const cur = this.turn;
+    const open = cur?.heard && !cur.voiced && !cur.acted ? { heard: cur.heard, at: cur.heardAt ?? now, stored: !!cur.userStored } : this.carry;
+    this.carry = null;
+    if (opts.voice && open && now - open.at < MERGE_MS) {
+      t = `${open.heard} ${t}`;
+      if (open.stored) this.deps.memory.dropLast('user');
+      this.log(`[rem] he went on — merged (${t.length} chars)`);
+    }
     const offer = this.offer;
     this.offer = null;
     const showOffer = this.showOffer;
@@ -310,6 +341,9 @@ export class RemSession {
   interrupt(): void {
     const t = this.turn ?? this.lastTurn;
     if (!t) return;
+    // Cut during "Hmm, Moment." — he was not done: his next words join his sentence.
+    this.carry = t.heard && !t.voiced && !t.acted ? { heard: t.heard, at: t.heardAt ?? this.nowMs(), stored: !!t.userStored } : null;
+    if (t.voiced) this.cutAt = this.nowMs();
     const said = (t.texts ?? []).slice(0, this.played_ + 1).filter(Boolean).join(' ').trim();
     this.abort();
     this.lastTurn = null;
@@ -375,6 +409,11 @@ export class RemSession {
   private async runTurn(turn: Turn, text: string, fromUser: boolean, fallback?: string, voice = false): Promise<void> {
     const live = () => this.turn === turn && !turn.ctl.signal.aborted;
     this.setState('think');
+    if (fromUser && voice) {
+      turn.heard = text;
+      const timer = setTimeout(() => { if (live() && !turn.spokeAny && !turn.voiced && !turn.silent) this.filler(turn, text); }, FILLER_MS);
+      timer.unref?.();
+    }
     const model = await this.deps.model();
     if (!live()) return;
     if (!model) {
@@ -401,15 +440,17 @@ export class RemSession {
     if (note === 'done') { if (fromUser) this.deps.memory.add({ role: 'user', content: text }); return this.finish(turn); }
     const user: ChatMsg = { role: 'user', content: text };
     const now = this.deps.now?.() ?? new Date();
+    const cut = fromUser && this.nowMs() - this.cutAt < CUT_NOTE_MS;
+    this.cutAt = 0;
     const messages: ChatMsg[] = [
       // Unchanged turn to turn: LM Studio reuses it (and the history after it) from its cache.
       { role: 'system', content: systemPrompt() },
       // An old "that terminal is gone" is stale by definition — fed back, the model repeats it.
       ...this.deps.memory.load().slice(-MODEL_HISTORY).filter((m) => !(m.role === 'assistant' && (claimsGone(String(m.content ?? '')) || claimsMachine(String(m.content ?? ''))))),
       // What changes (clocks, terminals, their latest state) goes last, in front of his words.
-      { role: 'user', content: `${situation(now, this.deps.board.list(), (id) => this.deps.brief?.(id) ?? null)}\n\n${text}${note ? `\n\n${note}` : ''}` },
+      { role: 'user', content: `${situation(now, this.deps.board.list(), (id) => this.deps.brief?.(id) ?? null)}\n\n${text}${note ? `\n\n${note}` : ''}${cut ? `\n\n${CUT_NOTE}` : ''}` },
     ];
-    if (fromUser) this.deps.memory.add(user);
+    if (fromUser) { this.deps.memory.add(user); turn.userStored = true; }
     const ctx: ToolCtx = {
       ...this.deps.toolBase,
       utterance: fromUser ? text : '',
@@ -425,8 +466,9 @@ export class RemSession {
         // "That terminal is gone" without having looked, "I told him" without a tool:
         // never spoken, the rest of the round neither — the model is sent back.
         let guessed: 'gone' | 'did' | null = null;
-        const say = (s: string) => {
-          if (fromUser && !turn.voiced && STILL_RE.test(s.replace(/[[\]]/g, ''))) { turn.silent = true; return; }
+        const say = (s0: string) => {
+          if (fromUser && !turn.voiced && STILL_RE.test(s0.replace(/[[\]]/g, ''))) { turn.silent = true; return; }
+          const s = turn.fillered && !turn.voiced ? s0.replace(LEAD_HM_RE, (m) => '').replace(/^\p{Ll}/u, (c) => c.toUpperCase()) : s0;
           if (!guessed && !turn.toolsUsed && claimsGone(s)) guessed = 'gone';
           if (!guessed && !turn.acted && claimsAction(s)) guessed = 'did';
           if (!guessed) this.voice(turn, s);
@@ -508,6 +550,45 @@ export class RemSession {
   }
 
   /** Queue one sentence for the voice. */
+  /** His sentence of a turn he cut during her thinking sound (merged with what he says next). */
+  private carry: { heard: string; at: number; stored: boolean } | null = null;
+  /** When he last talked over her answer (the next answer may take that up: "Ja, klar …"). */
+  private cutAt = 0;
+
+  private fillerVoice = new Map<string, { audio: Buffer; ms: number; envelope: number[] }>();
+  private fillerWarm: Promise<void> | null = null;
+  private fillerN = 0;
+
+  /** Voices the thinking sounds once (in the background, one after another). */
+  private warmFillers(): void {
+    if (this.fillerWarm) return;
+    this.fillerWarm = (async () => {
+      for (const f of [...FILLERS.ask, ...FILLERS.tell]) {
+        if (this.fillerVoice.has(f)) continue;
+        try { this.fillerVoice.set(f, await this.deps.synth(sayNumbers(f), { ref: this.deps.voice.ref, refText: this.deps.voice.refText, lang: 'german' })); }
+        catch { this.fillerWarm = null; return; }   // no voice yet: tried again at the next open
+      }
+    })();
+  }
+
+  /** "Hmm, Moment." while the answer is still coming — like a person who heard and thinks. */
+  private filler(turn: Turn, heard: string): void {
+    const list = ASK_RE.test(heard) ? FILLERS.ask : FILLERS.tell;
+    const text = list[this.fillerN++ % list.length];
+    const out = this.fillerVoice.get(text);
+    if (!out) return;
+    turn.fillered = true;
+    turn.chain = turn.chain.then(() => {
+      if (this.turn !== turn || turn.voiced) return;
+      const seq = turn.seq++;
+      if (!turn.spokeAny) { turn.spokeAny = true; this.setState('speak'); }
+      (turn.texts ??= [])[seq] = '';
+      this.said.push({ at: this.nowMs(), text });
+      this.deps.send({ type: 'rem:speech', payload: { turn: turn.id, seq, text, lang: 'german', audio: out.audio.toString('base64'), ms: out.ms, envelope: out.envelope, last: false } });
+      if (turn.heardAt) this.log(`[rem] turn ${turn.id} filler "${text}" +${this.nowMs() - turn.heardAt} ms`);
+    });
+  }
+
   private voice(turn: Turn, sentence: string): void {
     turn.spoken += sentence + ' ';
     this.said.push({ at: this.nowMs(), text: sentence });
@@ -538,7 +619,10 @@ export class RemSession {
         if (!turn.spokeAny) {
           turn.spokeAny = true;
           this.setState('speak');
-          if (turn.heardAt) this.log(`[rem] turn ${turn.id} first sound +${this.nowMs() - turn.heardAt} ms`);
+        }
+        if (!turn.answerLogged) {
+          turn.answerLogged = true;
+          if (turn.heardAt) this.log(`[rem] turn ${turn.id} first words +${this.nowMs() - turn.heardAt} ms`);
         }
         (turn.texts ??= [])[seq] = speech;
         this.deps.send({ type: 'rem:speech', payload: { turn: turn.id, seq, text: speech, lang, audio: out.audio.toString('base64'), ms: out.ms, envelope: out.envelope, last: false } });

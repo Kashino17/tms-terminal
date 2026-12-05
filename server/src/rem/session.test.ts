@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RemSession, type RemOut, type RemDeps } from './session';
+import { RemSession, FILLERS, type RemOut, type RemDeps } from './session';
 import { TerminalBoard } from './terminals';
 import { RemMemory } from './memory';
 import { LlmOffline, type ChatMsg, type LlmEvent } from './llm';
@@ -126,7 +126,7 @@ test('die Stimme bekommt Zahlwörter, der Untertitel behält die Ziffern', async
     synth: async (text) => { said.push(text); return { audio: Buffer.from(text), ms: 500, envelope: [0.5] }; },
   });
   s.open(); s.hear('und?'); await done(out);
-  assert.deepEqual(said, ['siebenundzwanzig Tests grün.']);
+  assert.deepEqual(said.filter((x) => !(FILLERS.ask as readonly string[]).concat(FILLERS.tell).includes(x)), ['siebenundzwanzig Tests grün.']);
   assert.equal(speech(out)[0].text, '27 Tests grün.');
 });
 
@@ -458,4 +458,43 @@ test('„Mach das wieder zu“ schließt ohne Modell', async () => {
   s.open(); s.hear('Mach das wieder zu.'); await done(out);
   assert.deepEqual(panels(out).map((p) => p.kind), ['close']);
   assert.equal(seen.length, 0);
+});
+
+// "Nicht flüssig": he paused, she started thinking, the mic went off and his second half was lost (337× on 05.12.).
+test('Er redet weiter, während sie noch denkt → ein Satz, eine Antwort, im Gedächtnis nur der ganze Satz', async () => {
+  const { s, out, seen } = setup([[{ type: 'text', delta: 'Alles klar, beides.' }]]);
+  const mem = (s as unknown as { deps: RemDeps }).deps.memory;
+  s.open();
+  s.hear('Schau mal beim Scraper', { voice: true });
+  s.hear('und dann sag mir, ob die Tests laufen.', { voice: true });
+  await done(out);
+  assert.equal(String(seen.at(-1)?.at(-1)?.content).split('\n\n').at(-1), 'Schau mal beim Scraper und dann sag mir, ob die Tests laufen.');
+  assert.deepEqual(mem.load().filter((m) => m.role === 'user').map((m) => m.content), ['Schau mal beim Scraper und dann sag mir, ob die Tests laufen.']);
+  assert.deepEqual(speech(out).filter((p) => p.text).map((p) => p.text), ['Alles klar, beides.']);
+  assert.equal(seen.length, 1, 'die erste Hälfte allein ging nie ans Modell');
+});
+
+test('Denk-Laut: kommt nach 0,8 s ohne Antwort ein „Hmm, Moment.“ aus dem Vorrat; ihre Antwort verliert dann das eigene „Hm,“', async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const { s, out } = setup([], {
+    llm: async function* () { await gate; yield { type: 'text', delta: 'Hm, der Parser läuft.' } as LlmEvent; },
+  });
+  s.open();
+  await new Promise((r) => setTimeout(r, 50));   // fillers are voiced at open
+  s.hear('Was macht der Scraper?', { voice: true });
+  await new Promise((r) => setTimeout(r, 1000));
+  release();
+  await done(out);
+  assert.deepEqual(speech(out).filter((p) => p.text).map((p) => p.text), ['Hmm, Moment.', 'Der Parser läuft.']);
+});
+
+test('Schnelle Antwort → kein Denk-Laut; getippt → nie', async () => {
+  const { s, out } = setup([[{ type: 'text', delta: 'Läuft.' }], [{ type: 'text', delta: 'Ja.' }]]);
+  s.open(); await new Promise((r) => setTimeout(r, 50));
+  s.hear('Läuft der Scraper?', { voice: true }); await done(out);
+  await new Promise((r) => setTimeout(r, 900));
+  out.length = 0;
+  s.hear('Und jetzt?'); await done(out);
+  assert.deepEqual(speech(out).filter((p) => p.text).map((p) => p.text), ['Ja.']);
 });

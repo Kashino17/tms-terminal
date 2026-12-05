@@ -1237,16 +1237,24 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
     dictationBubble.configure(dictHost, Number(dictPort), dictToken, false);
   }, [dictHost, dictPort, dictToken]);
   // Rem's bubble outside TMS was tapped (com.tms.terminal://rem): open the room once the page is up.
+  // Rem showed a terminal outside TMS (com.tms.terminal://terminal?id=…): jump to it.
   const remLinkRef = useRef(false);
+  const termLinkRef = useRef<string | null>(null);
   useEffect(() => {
-    const isRem = (url: string | null) => !!url && /^com\.tms\.terminal:\/\/rem\b/.test(url);
-    Linking.getInitialURL().then((u) => { if (isRem(u)) remLinkRef.current = true; }).catch(() => {});
-    const sub = Linking.addEventListener('url', ({ url }) => { if (isRem(url)) remLinkRef.current = true; });
+    const take = (url: string | null) => {
+      if (!url) return;
+      if (/^com\.tms\.terminal:\/\/rem\b/.test(url)) remLinkRef.current = true;
+      const m = /^com\.tms\.terminal:\/\/terminal\?id=([^&]+)/.exec(url);
+      if (m) termLinkRef.current = decodeURIComponent(m[1]);
+    };
+    Linking.getInitialURL().then(take).catch(() => {});
+    const sub = Linking.addEventListener('url', ({ url }) => take(url));
     return () => sub.remove();
   }, []);
   useEffect(() => {
     if (!ready) return;
     const t = setInterval(() => {
+      if (termLinkRef.current) { const sid = termLinkRef.current; termLinkRef.current = null; call('focusSession', sid); }
       if (!remLinkRef.current) return;
       remLinkRef.current = false;
       call('remCall', 'open', []);

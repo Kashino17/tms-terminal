@@ -15,7 +15,6 @@ test('Raum offen, Rem hört zu → frei', () => {
 
 test('mic plan stays off while playing', () => {
   assert.equal(micPlan({ ...room, playing: true }), 'off', 'ihre eigene Stimme würde sonst zur Äußerung');
-  assert.equal(micPlan({ ...room, server: 'think' }), 'off');
   assert.equal(micPlan({ ...room, server: 'speak' }), 'off');
   assert.equal(micPlan({ ...room, server: 'wait' }), 'off');
 });
@@ -24,6 +23,12 @@ test('Halten gewinnt, auch minimiert, stumm, während sie spricht', () => {
   for (const over of [{}, { minimized: true }, { muted: true }, { playing: true }, { server: 'think' }, { open: false }]) {
     assert.equal(micPlan({ ...room, ...over, holding: true }), 'ptt', JSON.stringify(over));
   }
+});
+
+test('Während sie nachdenkt, bleibt das Ohr offen: redet er weiter, gehört es zu seinem Satz', () => {
+  assert.equal(micPlan({ ...room, server: 'think' }), 'free');
+  assert.equal(micPlan({ ...room, server: 'think', muted: true }), 'off');
+  assert.equal(micPlan({ ...room, server: 'think', playing: true }), 'off', 'ihr „Hm“ ohne Echo-Unterdrückung: zu');
 });
 
 test('außerhalb des Raums nie frei', () => {
@@ -43,7 +48,7 @@ test('stumm geschaltet → frei aus', () => {
 test('Mit Echo-Unterdrückung bleibt das Ohr offen, während sie spricht (Ins-Wort-fallen)', () => {
   assert.equal(micPlan({ ...room, playing: true, aec: true }), 'free');
   assert.equal(micPlan({ ...room, server: 'speak', aec: true }), 'free');
-  assert.equal(micPlan({ ...room, server: 'think', aec: true }), 'off', 'beim Nachdenken bleibt es zu');
+  assert.equal(micPlan({ ...room, server: 'think', aec: true }), 'free');
   assert.equal(micPlan({ ...room, playing: true, aec: true, muted: true }), 'off');
   assert.equal(micPlan({ ...room, playing: true, aec: true, minimized: true }), 'off');
 });

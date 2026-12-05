@@ -42,6 +42,8 @@ const KEEP_AWAKE_TAG = 'tms-rem-live';
  */
 const RemMic = Platform.OS === 'android' ? (NativeModules.RemMic as {
   start(): Promise<{ uri: string; aec: boolean }>; stop(): Promise<void>; echoCancel?: boolean;
+  // Her voice on the call path (older APKs lack these: then expo-av as before).
+  callMode?(on: boolean): Promise<boolean>; voiceLoad?(uri: string): Promise<number>; voicePlay?(id: number): void; voiceRelease?(id: number): void;
 } | undefined) : undefined;
 const remMicEvents = RemMic ? new NativeEventEmitter(NativeModules.RemMic) : null;
 const HAS_AEC = !!RemMic && RemMic.echoCancel === true;
@@ -107,6 +109,9 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     pump: null as ReturnType<typeof setInterval> | null,
     vad: createVad(),
     micBusy: false,
+    /** Call mode wanted (room open) / really on (false with headphones): her voice then plays as a call. */
+    callWanted: false,
+    callOn: false,
     /** The orb or the circle is held: talk until released. */
     holding: false,
     /** How the running recording listens: the Mac's ears (free/ptt) or the phone's own VAD (legacy server). */
@@ -277,6 +282,14 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     if (s.micBusy) return;
     s.micBusy = true;
     try {
+      // While the room is open her voice plays on the call path: the phone's echo canceller
+      // only subtracts what plays there (05.12.: 0 of 60 echo probes clean with media playback).
+      const wantCall = !!RemMic?.callMode && !remMicBroken && s.open && !s.minimized && !!connRef.current;
+      if (wantCall !== s.callWanted) {
+        s.callWanted = wantCall;
+        s.callOn = await RemMic!.callMode!(wantCall).catch(() => false);
+        phoneLog(`call mode ${wantCall ? (s.callOn ? 'on (loudspeaker)' : 'not on (headphones or refused)') : 'off'}`);
+      }
       for (let i = 0; i < 4; i++) {
         const want = plan();
         if (want !== s.lastPlan) {
@@ -316,6 +329,24 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     const load = async (piece: SpeechPiece) => {
       const uri = `${FileSystem.cacheDirectory}${PIECE_PREFIX}${turn}-${piece.seq}.mp3`;
       await FileSystem.writeAsStringAsync(uri, piece.audio, { encoding: FileSystem.EncodingType.Base64 });
+      if (s.callOn && RemMic?.voiceLoad && remMicEvents) {
+        const id = await RemMic.voiceLoad(uri);
+        let ended = false;
+        let sub: { remove(): void } | null = null;
+        return {
+          play(onEnd: () => void) {
+            const end = () => { if (!ended) { ended = true; sub?.remove(); onEnd(); } };
+            sub = remMicEvents.addListener('RemVoiceEnd', (e: { id: number }) => { if (e.id === id) end(); });
+            RemMic.voicePlay!(id);
+          },
+          unload() {
+            ended = true;
+            sub?.remove();
+            RemMic.voiceRelease!(id);
+            FileSystem.deleteAsync(uri, { idempotent: true }).catch(() => {});
+          },
+        };
+      }
       const { sound } = await Audio.Sound.createAsync({ uri }, { shouldPlay: false });
       let ended = false;
       return {
@@ -374,7 +405,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
       case 'rem:close':
         s.open = false; s.minimized = false; s.bg = false; s.holding = false;
         stopVoice();
-        void stopRecording(false);
+        void stopRecording(false).then(() => syncMic());   // also ends call mode
         deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
         send('rem:close');
         return true;
@@ -588,6 +619,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     s.queue?.stop();
     if (s.pump) clearInterval(s.pump);
     s.rec?.stop().catch(() => {});
+    if (s.callWanted) { s.callWanted = false; s.callOn = false; RemMic?.callMode?.(false).catch(() => {}); }
     deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
   }, [s]);
 
@@ -599,10 +631,10 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     if (!s.open) return;
     s.open = false;
     stopVoice();
-    void stopRecording(false);
+    void stopRecording(false).then(() => syncMic());
     deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
     send('rem:close');
-  }, [s, stopVoice, stopRecording, send]);
+  }, [s, stopVoice, stopRecording, syncMic, send]);
 
   return { onPage, onServer, pageReset };
 }

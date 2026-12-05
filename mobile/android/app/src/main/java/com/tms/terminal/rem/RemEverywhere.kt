@@ -172,6 +172,13 @@ class RemEverywhere(
                 evaluate()
             }
             "rem:text" -> overlay.say(rem = p.optString("text"), done = true)
+            // She shows something (field 05.12.: "ich zeig's dir" — and outside TMS nothing came):
+            // a terminal or the overview opens in TMS itself.
+            "rem:panel" -> when (p.optString("kind")) {
+                "terminal" -> p.optString("terminal").takeIf { it.isNotEmpty() }?.let { openTms("com.tms.terminal://terminal?id=${Uri.encode(it)}") }
+                "overview" -> openTms("com.tms.terminal://terminals")
+                else -> {}
+            }
             "rem:confirm" -> {
                 val id = p.optString("id")
                 val target = p.optJSONObject("target")
@@ -298,9 +305,10 @@ class RemEverywhere(
     }
 
     // ── circle ──────────────────────────────────────────────────────────
-    override fun onTap() {
-        // TMS with the room open.
-        val i = Intent(Intent.ACTION_VIEW, Uri.parse("com.tms.terminal://rem")).setPackage(ctx.packageName)
+    override fun onTap() = openTms("com.tms.terminal://rem")   // TMS with the room open
+
+    private fun openTms(link: String) {
+        val i = Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(ctx.packageName)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
         try { ctx.startActivity(i) } catch (e: Exception) {
             ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)?.let { it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK); ctx.startActivity(it) }

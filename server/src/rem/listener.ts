@@ -255,7 +255,7 @@ export class RemListener {
       // Released: straight to the final text — a live text now would only make him wait.
       const s = await this.pass(r, false);
       if (r.mode === 'free' && r.utt) {
-        // Hands-free: the phone ends the stream when Rem starts thinking (or a hold takes over).
+        // Hands-free: the phone ends the stream when Rem speaks without echo cancelling (or a hold takes over).
         // What began since is a fragment — answering it would replace the answer to his whole sentence.
         const u = r.utt; r.utt = null;
         this.deps.log(`[rem] dropped utterance ${u.n} (open when the recording ended)`);

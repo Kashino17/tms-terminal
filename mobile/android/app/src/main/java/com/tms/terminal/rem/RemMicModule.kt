@@ -1,6 +1,11 @@
 package com.tms.terminal.rem
 
 import android.annotation.SuppressLint
+import android.media.AudioAttributes
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.os.Build
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaCodec
@@ -42,6 +47,90 @@ class RemMicModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ct
             fill(map)
             reactApplicationContext.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java).emit(event, map)
         } catch (_: Throwable) { /* JS side gone */ }
+    }
+
+    // ── Her voice on the call path ─────────────────────────────────────────
+    // Field 05.12.: the recorder said "aec on", yet the Mac heard her in 60 of 60 probes. Her
+    // voice played as media (expo-av), and Samsung's echo canceller only subtracts what plays
+    // on the voice-call path. In call mode her pieces play as a call — on the loudspeaker.
+    private val voiceAttrs = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+        .build()
+    private val players = HashMap<Int, MediaPlayer>()
+    private var nextVoice = 1
+    private var callOn = false
+
+    private fun audio() = reactApplicationContext.getSystemService(AudioManager::class.java)
+
+    /** Headphones: no echo to cancel — her voice stays media (better sound, no call mode). */
+    private fun headphones(am: AudioManager): Boolean = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any {
+        it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET || it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+            it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP || it.type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO ||
+            it.type == AudioDeviceInfo.TYPE_USB_HEADSET || (Build.VERSION.SDK_INT >= 31 && it.type == AudioDeviceInfo.TYPE_BLE_HEADSET)
+    }
+
+    /** Resolves whether call mode is on now (false with headphones or on failure). */
+    @ReactMethod
+    fun callMode(on: Boolean, promise: Promise) {
+        val am = audio()
+        try {
+            if (on && !callOn && !headphones(am)) {
+                am.mode = AudioManager.MODE_IN_COMMUNICATION
+                // Call mode routes to the earpiece by default: the room talks over the loudspeaker.
+                if (Build.VERSION.SDK_INT >= 31) {
+                    am.availableCommunicationDevices.firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }?.let { am.setCommunicationDevice(it) }
+                } else {
+                    @Suppress("DEPRECATION")
+                    am.isSpeakerphoneOn = true
+                }
+                callOn = true
+            } else if (!on && callOn) {
+                if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice() else speakerOff(am)
+                am.mode = AudioManager.MODE_NORMAL
+                callOn = false
+            }
+            promise.resolve(callOn)
+        } catch (e: Throwable) {
+            Log.w("RemMic", "call mode: ${e.message}")
+            promise.resolve(false)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun speakerOff(am: AudioManager) { am.isSpeakerphoneOn = false }
+
+    /** One piece of her voice, prepared on the call path; resolves an id for voicePlay/voiceRelease. */
+    @ReactMethod
+    fun voiceLoad(uri: String, promise: Promise) {
+        val mp = MediaPlayer()
+        try {
+            mp.setAudioAttributes(voiceAttrs)
+            mp.setDataSource(uri.removePrefix("file://"))
+            mp.prepare()
+            val id = nextVoice++
+            players[id] = mp
+            promise.resolve(id)
+        } catch (e: Throwable) {
+            mp.release()
+            promise.reject("rem_voice", e.message ?: "Stimme nicht abspielbar", e)
+        }
+    }
+
+    /** Plays a loaded piece; "RemVoiceEnd" {id} when it is over (also on an error). */
+    @ReactMethod
+    fun voicePlay(id: Int) {
+        val end = { emit("RemVoiceEnd") { it.putInt("id", id) } }
+        val mp = players[id] ?: return end()
+        mp.setOnCompletionListener { end() }
+        mp.setOnErrorListener { _, _, _ -> end(); true }
+        try { mp.start() } catch (_: Throwable) { end() }
+    }
+
+    @ReactMethod
+    fun voiceRelease(id: Int) {
+        val mp = players.remove(id) ?: return
+        try { mp.setOnCompletionListener(null); mp.release() } catch (_: Throwable) {}
     }
 
     @ReactMethod fun addListener(eventName: String) {}
@@ -157,5 +246,16 @@ class RemMicModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ct
         }
     }
 
-    override fun invalidate() { stopNow(); super.invalidate() }
+    override fun invalidate() {
+        stopNow()
+        for (id in players.keys.toList()) voiceRelease(id)
+        // The app going away must never leave the phone in call mode (all audio would sound like a call).
+        if (callOn) try {
+            val am = audio()
+            if (Build.VERSION.SDK_INT >= 31) am.clearCommunicationDevice() else speakerOff(am)
+            am.mode = AudioManager.MODE_NORMAL
+            callOn = false
+        } catch (_: Throwable) {}
+        super.invalidate()
+    }
 }
