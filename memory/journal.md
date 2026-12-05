@@ -425,3 +425,9 @@
 - Bild-Server repariert: Paketname/UID (scrcpy-FakeContext), InputManagerGlobal, Klicks brauchen BUTTON_PRESS, WS-Länge >64 KB war kaputt (int-Shift), Port-Übergabe Standby→freigeschaltet.
 - iPad: WebView-Herkunft http://localhost (https blockte ws://), native Tastatur/Hover/Scroll, Ton als PCM + audioSession 'playback' (Stummmodus), Lebenszeichen über Relais statt HTTP (Neustart 1×/min weg), Relayout gegen schwarze Balken.
 - Echtes Samsung-DeX per Systemcode-Analyse geprüft: auf virtuellen Bildschirmen auf diesem Gerät abgeschaltet. Fenstermodus gebaut, auf Wunsch wieder entfernt.
+
+## 2026-12-06 — Rem: Gespräch wie ChatGPT Voice
+- Analyse 05.12. (Log-Zahlen): Cache-Bruch 2,4 s, Mikro aus beim Denken, Echo 0/60 (Medien-Ton statt Anruf-Weg), Werkzeug nur 21/82.
+- 858a8e8: statischer System-Text, Lage-Notiz vor seinem Satz, Lagebild je Terminal, „Zeig mir“ im Server.
+- v1.172.0: Stimme über Anruf-Weg + Lautsprecher, Mikro an beim Denken + Zusammenführen, Denk-Laute, Overlay öffnet TMS auf Terminal.
+- c27ba6e: Sprecher-Erkennung lokal (sherpa-onnx), nur seine Stimme wird beantwortet / darf unterbrechen.
