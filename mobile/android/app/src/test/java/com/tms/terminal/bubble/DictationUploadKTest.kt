@@ -163,3 +163,14 @@ class DictationUploadKTest {
         assertEquals(listOf("dictation:start", "dictation:chunk", "dictation:end"), io.types())
     }
 }
+
+class DictationUploadKExtraTest {
+    // Rem's hold: the start message carries mode 'ptt' so the Mac's ears wait for the release.
+    @org.junit.Test fun startCarriesExtraFields() {
+        val io = FakeIO()
+        DictationUploadK("rem-1", "adts", false, io, mapOf("mode" to "ptt")) { java.util.Base64.getEncoder().encodeToString(it) }.begin()
+        val p = io.sent.last().getJSONObject("payload")
+        org.junit.Assert.assertEquals("ptt", p.getString("mode"))
+        org.junit.Assert.assertEquals("rem-1", p.getString("id"))
+    }
+}

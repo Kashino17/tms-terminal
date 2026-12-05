@@ -168,7 +168,9 @@ export function createRemConnection(send: (m: Out) => void, deps: HubDeps = DEFA
   let session: SessionLike | null = null;
   /** This connection is the floating bubble outside the app (rem:open background). */
   let background = false;
-  const get = (): SessionLike => (session ??= deps.session(send, { announce: () => !background || !foregroundOpen() }));
+  /** The bubble with "Meldungen vorlesen" off: Rem answers, but never speaks up on her own. */
+  let quiet = false;
+  const get = (): SessionLike => (session ??= deps.session(send, { announce: () => !quiet && (!background || !foregroundOpen()) }));
   const closeRoom = () => { if (session) { session.close(); openRooms.delete(session); roomsChanged(); } };
   const log = deps.log ?? ((l: string) => logger.info(l));
   let ears: ListenerLike | null = null;
@@ -189,7 +191,7 @@ export function createRemConnection(send: (m: Out) => void, deps: HubDeps = DEFA
       if (!msg.type.startsWith('rem:')) return false;
       const p = (msg.payload ?? {}) as Record<string, unknown>;
       switch (msg.type) {
-        case 'rem:open': { deps.prewarm?.(); background = p.background === true; const s = get(); s.open(p.greet === true); openRooms.set(s, background); roomsChanged(); break; }
+        case 'rem:open': { deps.prewarm?.(); background = p.background === true; quiet = p.announce === false; const s = get(); s.open(p.greet === true); openRooms.set(s, background); roomsChanged(); break; }
         case 'rem:close': closeRoom(); break;
         case 'rem:type': if (typeof p.text === 'string') get().hear(p.text.slice(0, 4000)); break;
         case 'rem:stop': session?.stop(); break;

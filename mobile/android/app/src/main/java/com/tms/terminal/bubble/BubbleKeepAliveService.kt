@@ -48,7 +48,7 @@ class BubbleKeepAliveService : Service() {
         /** Starts or stops the service to match the user's settings. Never throws. */
         fun sync(ctx: Context) {
             val app = ctx.applicationContext
-            val run = KeepAliveRules.shouldRun(isAccessibilityOn(app), BubbleConfig(app).enabled)
+            val run = KeepAliveRules.shouldRun(isAccessibilityOn(app), BubbleConfig(app).let { it.enabled || it.remEverywhere })
             val intent = Intent(app, BubbleKeepAliveService::class.java)
             try {
                 if (!run) { app.stopService(intent); return }
@@ -123,7 +123,7 @@ class BubbleKeepAliveService : Service() {
 
     private val check = object : Runnable {
         override fun run() {
-            if (!KeepAliveRules.shouldRun(isAccessibilityOn(this@BubbleKeepAliveService), BubbleConfig(this@BubbleKeepAliveService).enabled)) {
+            if (!KeepAliveRules.shouldRun(isAccessibilityOn(this@BubbleKeepAliveService), BubbleConfig(this@BubbleKeepAliveService).let { it.enabled || it.remEverywhere })) {
                 stopSelf(); return
             }
             val now = System.currentTimeMillis()

@@ -26,6 +26,8 @@ class DictationBubbleModule(private val rc: ReactApplicationContext) : ReactCont
         val map = Arguments.createMap()
         map.putBoolean("serviceOn", BubbleKeepAliveService.isAccessibilityOn(rc))
         map.putBoolean("enabled", config.enabled)
+        map.putBoolean("remEverywhere", config.remEverywhere)
+        map.putBoolean("remAnnounce", config.remAnnounce)
         map.putDouble("snoozedUntil", config.snoozedUntil.toDouble())
         map.putBoolean("bound", BubbleKeepAliveService.isBound(rc))
         map.putBoolean("keepAlive", BubbleKeepAliveService.isRunning(rc))
@@ -73,6 +75,19 @@ class DictationBubbleModule(private val rc: ReactApplicationContext) : ReactCont
     fun setEnabled(enabled: Boolean) {
         config.enabled = enabled
         BubbleKeepAliveService.sync(rc) // the bubble itself picks the change up on its next event
+    }
+
+    /** "Rem überall": the Rem bubble outside TMS (it needs the same accessibility service). */
+    @ReactMethod
+    fun setRemEverywhere(on: Boolean) {
+        config.remEverywhere = on
+        BubbleKeepAliveService.sync(rc)
+    }
+
+    /** "Meldungen vorlesen": Rem outside TMS speaks up when a terminal is done or waits. */
+    @ReactMethod
+    fun setRemAnnounce(on: Boolean) {
+        config.remAnnounce = on
     }
 
     /** Puts the bubble's recent decisions on the clipboard; resolves the number of lines. */

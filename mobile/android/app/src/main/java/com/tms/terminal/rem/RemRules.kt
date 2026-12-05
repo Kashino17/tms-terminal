@@ -29,4 +29,17 @@ object RemRules {
     }
 
     fun mayHold(dictationRecording: Boolean): Boolean = !dictationRecording
+
+    /**
+     * The app in front after a window event. Keyboard windows (SoftInputWindow) and the
+     * status bar / notification shade (systemui) open on top of an app without replacing it.
+     */
+    fun frontPackage(current: String?, eventPackage: String?, eventClass: String?): String? = when {
+        eventPackage.isNullOrEmpty() -> current
+        eventClass?.endsWith("SoftInputWindow") == true -> current
+        eventPackage == "com.android.systemui" -> current
+        else -> eventPackage
+    }
+
+    fun isTms(front: String?, ownPackage: String): Boolean = front == ownPackage
 }

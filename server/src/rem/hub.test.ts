@@ -93,6 +93,17 @@ test('second connection does not double announcements', () => {
   room.dispose(); bubble.dispose();
 });
 
+test('Blase mit „Meldungen vorlesen“ aus: meldet nie von sich aus, antwortet aber', () => {
+  const opts: Array<{ announce(): boolean }> = [];
+  const c = createRemConnection(() => {}, { session: (_send, o) => { opts.push(o!); return stub().s; }, setPeers: () => {}, listener: fakeListener().listener });
+  c.handle({ type: 'rem:open', payload: { background: true, announce: false } });
+  assert.equal(opts[0].announce(), false);
+  // Switched on again (the bubble re-opens with the new setting).
+  c.handle({ type: 'rem:open', payload: { background: true } });
+  assert.equal(opts[0].announce(), true);
+  c.dispose();
+});
+
 test('Verbindung weg → Sitzung wird aufgeräumt', () => {
   const { s, calls } = stub();
   const c = createRemConnection(() => {}, { session: () => s, setPeers: () => {} });

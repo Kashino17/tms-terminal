@@ -51,6 +51,8 @@ class DictationBubbleService : AccessibilityService(), BubbleOverlay.Callbacks {
     private lateinit var recorder: BubbleRecorder
     private lateinit var socket: DictationSocket
     private var trace: BubbleTrace? = null
+    /** "Rem überall": Rem's bubble outside TMS (same process: background microphone). */
+    private var rem: com.tms.terminal.rem.RemEverywhere? = null
 
     private var state = State.IDLE
     @Volatile private var upload: DictationUploadK? = null
@@ -136,6 +138,7 @@ class DictationBubbleService : AccessibilityService(), BubbleOverlay.Callbacks {
         socket = DictationSocket(config,
             onConnected = { onWorker { upload?.onConnected() } },
             onMessage = { msg -> onWorker { handleServer(msg) } })
+        rem = com.tms.terminal.rem.RemEverywhere(this, config, worker, { state == State.RECORDING }) { trace?.add(it) }
         Log.i(TAG, "bubble connected")
         ensureKeepAlive(force = true)
         scheduleEvaluate()
@@ -150,7 +153,7 @@ class DictationBubbleService : AccessibilityService(), BubbleOverlay.Callbacks {
 
     /** Wispr-style foreground service; retried on later events if Android refused the start. */
     private fun ensureKeepAlive(force: Boolean = false) {
-        if (BubbleKeepAliveService.running || !config.enabled) return
+        if (BubbleKeepAliveService.running || !(config.enabled || config.remEverywhere)) return
         val now = System.currentTimeMillis()
         if (!force && now - lastKeepAliveTry < 30_000L) return
         lastKeepAliveTry = now
@@ -163,11 +166,13 @@ class DictationBubbleService : AccessibilityService(), BubbleOverlay.Callbacks {
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
         super.onConfigurationChanged(newConfig)
         if (!destroyed && ::overlay.isInitialized) overlay.onScreenChanged()
+        if (!destroyed) rem?.onScreenChanged()
     }
 
     override fun onDestroy() {
         destroyed = true
         instance = null
+        rem?.destroy(); rem = null
         if (::recorder.isInitialized) recorder.discard()
         if (::socket.isInitialized) socket.close()
         if (::overlay.isInitialized) overlay.destroy()
@@ -186,6 +191,10 @@ class DictationBubbleService : AccessibilityService(), BubbleOverlay.Callbacks {
         if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.className?.toString()?.endsWith("SoftInputWindow") == true) {
             trace?.add("Tastatur meldet sich ${event.packageName}")
+        }
+        // Which app is in front decides whether Rem's bubble shows (not inside TMS).
+        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            try { rem?.onWindowEvent(event.packageName?.toString(), event.className?.toString()) } catch (e: Exception) { Log.w(TAG, "rem window event", e) }
         }
         if (com.tms.terminal.BuildConfig.DEBUG && event != null) Log.d(TAG, "ev ${AccessibilityEvent.eventTypeToString(event.eventType)} ${event.packageName} ${event.className} wc=${event.windowChanges}")
         scheduleEvaluate()
@@ -238,6 +247,7 @@ class DictationBubbleService : AccessibilityService(), BubbleOverlay.Callbacks {
 
     private fun evaluateNow() {
         if (destroyed || !::overlay.isInitialized) return
+        try { rem?.evaluate() } catch (e: Exception) { Log.w(TAG, "rem evaluate", e) }
         ensureKeepAlive()
         val busy = state != State.IDLE
         val now = System.currentTimeMillis()
@@ -280,6 +290,8 @@ class DictationBubbleService : AccessibilityService(), BubbleOverlay.Callbacks {
     // ── overlay callbacks ───────────────────────────────────────────────
     override fun onTap() {
         if (state != State.IDLE) return
+        // One recorder at a time: Rem is listening while her circle is held.
+        if (rem?.holdingMic == true) { overlay.toast("Rem hört gerade zu"); return }
         if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             overlay.toast("Mikrofon-Berechtigung fehlt — TMS öffnen")
             packageManager.getLaunchIntentForPackage(packageName)?.let {

@@ -59,6 +59,26 @@ class BubbleConfig(private val context: Context) {
         get() = state.getInt("y", app.getInt("y", -1))
         set(v) { state.edit().putInt("y", v).apply() }
 
+    // ── Rem everywhere (the Rem bubble outside TMS) ──
+    /** Settings switch "Rem überall" (app writes, opt-in). */
+    var remEverywhere: Boolean
+        get() = app.getBoolean("remEverywhere", false)
+        set(v) { app.edit().putBoolean("remEverywhere", v).apply() }
+    /** Settings switch "Meldungen vorlesen": Rem speaks up when a terminal is done or waits (default on). */
+    var remAnnounce: Boolean
+        get() = app.getBoolean("remAnnounce", true)
+        set(v) { app.edit().putBoolean("remAnnounce", v).apply() }
+    /** Rem's own sleep (X target) and position — the bubble process writes these. */
+    var remSnoozedUntil: Long
+        get() = state.getLong("remSnoozedUntil", 0L)
+        set(v) { state.edit().putLong("remSnoozedUntil", v).apply() }
+    var remX: Int
+        get() = state.getInt("remX", -1)
+        set(v) { state.edit().putInt("remX", v).apply() }
+    var remY: Int
+        get() = state.getInt("remY", -1)
+        set(v) { state.edit().putInt("remY", v).apply() }
+
     val isConfigured: Boolean get() = host.isNotEmpty() && token.isNotEmpty()
 
     fun configure(host: String, port: Int, token: String, enhance: Boolean) {

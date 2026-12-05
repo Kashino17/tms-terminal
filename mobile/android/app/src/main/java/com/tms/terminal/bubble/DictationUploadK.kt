@@ -34,6 +34,8 @@ class DictationUploadK(
     private val format: String,
     private val enhance: Boolean,
     private val io: UploadIO,
+    /** More fields for the start message (Rem's hold: "mode" to "ptt"). */
+    private val extra: Map<String, Any> = emptyMap(),
     private val b64: (ByteArray) -> String,
 ) {
     @Volatile var text: String? = null; private set
@@ -55,7 +57,9 @@ class DictationUploadK(
     private fun out(type: String, p: JSONObject) = io.send(JSONObject().put("type", type).put("payload", p).toString())
 
     fun begin() {
-        out("dictation:start", payload().put("format", format).put("enhance", enhance))
+        val p = payload().put("format", format).put("enhance", enhance)
+        for ((k, v) in extra) if (k != "id") p.put(k, v)
+        out("dictation:start", p)
     }
 
     /** Send bytes [sent, fileSize). Serialized: a second caller waits and then pumps itself. */

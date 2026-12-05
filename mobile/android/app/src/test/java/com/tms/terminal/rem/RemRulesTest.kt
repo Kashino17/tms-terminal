@@ -30,4 +30,18 @@ class RemRulesTest {
         assertFalse(RemRules.mayHold(dictationRecording = true))
         assertTrue(RemRules.mayHold(dictationRecording = false))
     }
+
+    // Which app is in front, from window events: the keyboard and the status bar are not an app switch.
+    @Test fun windowEventsTrackTheFrontApp() {
+        assertEquals("com.whatsapp", RemRules.frontPackage("com.tms.terminal", "com.whatsapp", "com.whatsapp.HomeActivity"))
+        assertEquals("com.tms.terminal", RemRules.frontPackage("com.tms.terminal", "com.samsung.android.honeyboard", "android.inputmethodservice.SoftInputWindow"))
+        assertEquals("com.tms.terminal", RemRules.frontPackage("com.tms.terminal", "com.android.systemui", "android.widget.FrameLayout"))
+        assertEquals("com.tms.terminal", RemRules.frontPackage("com.tms.terminal", null, null))
+        assertEquals(null, RemRules.frontPackage(null, "com.android.systemui", null))
+    }
+    @Test fun tmsInFront() {
+        assertTrue(RemRules.isTms("com.tms.terminal", "com.tms.terminal"))
+        assertFalse(RemRules.isTms("com.whatsapp", "com.tms.terminal"))
+        assertFalse(RemRules.isTms(null, "com.tms.terminal"))
+    }
 }
