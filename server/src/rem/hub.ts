@@ -44,7 +44,7 @@ export interface SessionOpts {
 }
 export interface ListenerLike { handle(msg: { type?: unknown; payload?: unknown }): boolean; dispose(): void }
 /** What the ears need from the room: her voice right now, and a way to cut her off. */
-export interface ListenerCtl { speaking(): string | null; interrupt(): void }
+export interface ListenerCtl { speaking(): string | null; recent(): string | null; interrupt(): void }
 interface HubDeps {
   session(send: (m: Out) => void, opts?: SessionOpts): SessionLike;
   /** The ears of one connection (default: a RemListener on Silero + Whisper). */
@@ -131,7 +131,7 @@ function realListener(send: (m: Out) => void, heard: (text: string) => void, ctl
     heard,
     log: (l) => logger.info(l),
     now: () => Date.now(),
-    ...(ctl ? { speaking: ctl.speaking, interrupt: ctl.interrupt } : {}),
+    ...(ctl ? { speaking: ctl.speaking, recent: ctl.recent, interrupt: ctl.interrupt } : {}),
   });
 }
 
@@ -192,7 +192,7 @@ export function createRemConnection(send0: (m: Out) => void, deps: HubDeps = DEF
       if (!session?.isOpen) return;
       log(`[rem] heard ${text.length} chars`);
       session.hear(text);
-    }, { speaking: () => voiceNow.now(), interrupt: () => { voiceNow.stopped(); session?.interrupt?.(); } });
+    }, { speaking: () => voiceNow.now(), recent: () => voiceNow.recent(), interrupt: () => { voiceNow.stopped(); session?.interrupt?.(); } });
     return ears;
   };
 

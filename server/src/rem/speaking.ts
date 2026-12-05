@@ -4,6 +4,8 @@
  * session's outgoing rem:speech and the phone's rem:played.
  */
 const TAIL_MS = 400;   // room echo after a piece ends
+/** Her words may still come back this long after a piece ended: audio is rated ~0.4–1 s after it was recorded. */
+const RECENT_MS = 2500;
 
 interface Piece { text: string; ms: number }
 
@@ -11,6 +13,8 @@ export class SpeechTracker {
   private turn = -1;
   private pieces = new Map<number, Piece>();
   private current: { seq: number; until: number } | null = null;
+  /** The last piece that played and when it ended (or was stopped). */
+  private last: { text: string; end: number } | null = null;
 
   constructor(private nowMs: () => number = Date.now) {}
 
@@ -24,10 +28,23 @@ export class SpeechTracker {
 
   played(seq: number): void {
     const p = this.pieces.get(seq);
-    if (p) this.current = { seq, until: this.nowMs() + p.ms + TAIL_MS };
+    if (!p) return;
+    const now = this.nowMs();
+    this.current = { seq, until: now + p.ms + TAIL_MS };
+    const prev = this.pieces.get(seq - 1)?.text;
+    this.last = { text: prev ? `${prev} ${p.text}` : p.text, end: now + p.ms };
   }
 
-  stopped(): void { this.current = null; }
+  stopped(): void {
+    this.current = null;
+    if (this.last) this.last.end = Math.min(this.last.end, this.nowMs());
+  }
+
+  /** Her words of the last ~2.5 s (also while she still speaks): what an echo could still be. */
+  recent(): string | null {
+    const l = this.last;
+    return l && this.nowMs() <= l.end + RECENT_MS ? l.text : null;
+  }
 
   /** The playing piece (with the one before — live text may span both), or null when she is quiet. */
   now(): string | null {

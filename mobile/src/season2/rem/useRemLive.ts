@@ -45,6 +45,8 @@ const RemMic = Platform.OS === 'android' ? (NativeModules.RemMic as {
 } | undefined) : undefined;
 const remMicEvents = RemMic ? new NativeEventEmitter(NativeModules.RemMic) : null;
 const HAS_AEC = !!RemMic && RemMic.echoCancel === true;
+/** Echo cancelling can be "available" and still fail to come on: then the mic is off while she speaks (review #2). */
+let aecWorks = HAS_AEC;
 const PIECE_PREFIX = 'tms-rem-';
 
 const RECORDING = {
@@ -151,7 +153,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
   const plan = useCallback((): 'off' | 'free' | 'ptt' | 'legacy' => {
     const base = { open: s.open, minimized: s.minimized, muted: s.muted, playing: s.playing, server: s.server, connected: !!connRef.current };
     if (!listensRef.current?.()) return micWanted(base) ? 'legacy' : 'off';
-    return micPlan({ ...base, holding: s.holding, aec: HAS_AEC });
+    return micPlan({ ...base, holding: s.holding, aec: aecWorks });
   }, [s]);
 
   const onLevel = useCallback((db: number) => {
@@ -208,6 +210,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
       const sub = remMicEvents.addListener('RemMicLevel', (e: { db?: number }) => { if (typeof e?.db === 'number') onLevel(e.db); });
       const started = await RemMic.start().catch(() => null);
       if (!started) { sub.remove(); return; }
+      if (!started.aec) aecWorks = false;
       uri = started.uri;
       rec = { stop: async () => { sub.remove(); await RemMic.stop().catch(() => {}); } };
     } else {
@@ -334,7 +337,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
         void syncMic();
         return true;
       case 'rem:close':
-        s.open = false; s.minimized = false; s.bg = false;
+        s.open = false; s.minimized = false; s.bg = false; s.holding = false;
         stopVoice();
         void stopRecording(false);
         deactivateKeepAwake(KEEP_AWAKE_TAG).catch(() => {});
@@ -508,13 +511,27 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
   // Rem bubble (its own connection) takes over, and two voices must not announce.
   useEffect(() => {
     const sub = AppState.addEventListener('change', (st) => {
-      if (st !== 'background' || !s.bg || s.open) return;
-      s.bg = false;
+      if (st !== 'background') return;
+      // A finger on the orb never lifts in the background: no hold may outlive it (review #9).
       if (s.holding) { s.holding = false; remCall('holding', false); void syncMic(); }
+      if (!s.bg || s.open) return;
+      s.bg = false;
       send('rem:close');
     });
     return () => sub.remove();
   }, [s, send, remCall, syncMic]);
+
+  // The echo-cancelling recorder lost its input (route change, audioserver restart): end this
+  // recording like a plan change would, then let the plan start a fresh one (review #5).
+  useEffect(() => {
+    if (!remMicEvents) return;
+    const sub = remMicEvents.addListener('RemMicError', () => {
+      if (!s.rec) return;
+      const keep = s.recMode === 'ptt' || (s.open && !s.minimized && !s.muted);
+      void stopRecording(keep).then(() => new Promise((r) => setTimeout(r, 1000))).then(() => { void syncMic(); });
+    });
+    return () => sub.remove();
+  }, [s, stopRecording, syncMic]);
 
   // Leaving the screen for good.
   useEffect(() => () => {
@@ -528,6 +545,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
   /** A new page (WebView recreated): it has no avatar and no room yet. */
   const pageReset = useCallback(() => {
     s.avatarSent = false;
+    s.holding = false;
     if (s.bg && !s.open) { s.bg = false; send('rem:close'); }
     if (!s.open) return;
     s.open = false;

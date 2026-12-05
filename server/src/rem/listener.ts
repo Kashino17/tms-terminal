@@ -29,10 +29,12 @@ export interface ListenerDeps {
   now(): number;
   /** What her voice is saying right now on the phone (null = quiet): her echo is not his speech. */
   speaking?(): string | null;
+  /** Her words of the last ~2.5 s, also after she went quiet: audio is rated late, her echo may still come. */
+  recent?(): string | null;
   /** He talks over her (hands-free, echo gate armed, his own words): stop her. */
   interrupt?(): void;
   /** Measures her echo per answer; interrupting only once it is armed (spec). */
-  gate?: { readonly armed: boolean; feed(probs: number[], speaking: boolean): string | null; start(): void };
+  gate?: { readonly armed: boolean; feed(probs: number[], speaking: boolean): string | null; echo(): void; skip(): void };
 }
 
 type Mode = 'free' | 'ptt';
@@ -78,6 +80,10 @@ interface Utt {
   tail: { from: number; to: number; text: string } | null;
   /** Started while her voice played (its words then): echo or an interruption — decided on its words. */
   over?: string;
+  /** Started over her voice before the echo gate was armed: never shown, never answered (spec gate). */
+  probe?: boolean;
+  /** Her words just before it started: an echo of them is not his utterance. */
+  echoRef?: string;
   /** He interrupted her with this utterance. */
   cut?: boolean;
 }
@@ -101,6 +107,8 @@ interface Rec {
   passQueued: boolean;
   pttTimer: NodeJS.Timeout | null;
   doneAt: number;
+  /** Cancelled (muted, minimized): a pass still running must not answer any more. */
+  cancelled?: boolean;
 }
 
 export class RemListener {
@@ -212,6 +220,7 @@ export class RemListener {
     const r = this.recs.get(id);
     if (!r) return;
     if (r.pttTimer) clearTimeout(r.pttTimer);
+    r.cancelled = true;
     r.pcm.release();
     this.deps.vad?.reset(id);
     this.recs.delete(id);
@@ -243,6 +252,13 @@ export class RemListener {
     r.work = r.work.then(async () => {
       // Released: straight to the final text — a live text now would only make him wait.
       const s = await this.pass(r, false);
+      if (r.mode === 'free' && r.utt) {
+        // Hands-free: the phone ends the stream when Rem starts thinking (or a hold takes over).
+        // What began since is a fragment — answering it would replace the answer to his whole sentence.
+        const u = r.utt; r.utt = null;
+        this.deps.log(`[rem] dropped utterance ${u.n} (open when the recording ended)`);
+        if (!u.probe) this.out('rem:partial', { utt: u.n, text: '', final: true });
+      }
       for (const ev of r.turns.endNow(r.vadAt / (RATE / 1000))) await this.onTurn(r, ev, s);
       r.status = 'done';
       r.doneAt = this.deps.now();
@@ -299,33 +315,35 @@ export class RemListener {
   }
 
   private async onTurn(r: Rec, ev: TurnEvent, s: Float32Array): Promise<void> {
+    if (r.cancelled) return;
     if (ev.type === 'start') {
       const now = this.deps.now();
       const from = Math.round(ev.fromMs * (RATE / 1000));
-      // Hands-free while her voice plays: her echo or him talking over her.
+      // Hands-free while her voice plays (or just played): her echo, or him talking over her.
       const said = r.mode === 'free' ? this.herVoice() : null;
-      if (said !== null) {
-        this.gate.start();
-        if (!this.gate.armed) {
-          // Not measured clean on this phone yet: nothing during her voice counts (spec gate).
-          if (!this.ignoredLogged) { this.ignoredLogged = true; this.deps.log('[rem] start during her voice ignored (echo gate not armed)'); }
-          r.turns.reset();
-          return;
-        }
-      }
-      r.utt = { n: ++this.uttSeq, from, fixed: '', fixedTo: from, partials: 0, lastPartialAt: now, lastSent: '', tail: null, ...(said !== null ? { over: said } : {}) };
+      const recent = r.mode === 'free' && said === null ? this.deps.recent?.() ?? null : null;
+      // Not measured clean on this phone yet: nothing during her voice counts (spec gate) —
+      // it is still transcribed, quietly, to learn whether it was her echo.
+      const probe = said !== null && !this.gate.armed;
+      if (probe && !this.ignoredLogged) { this.ignoredLogged = true; this.deps.log('[rem] start during her voice not answered (echo gate not armed)'); }
+      r.utt = {
+        n: ++this.uttSeq, from, fixed: '', fixedTo: from, partials: 0, lastPartialAt: now, lastSent: '', tail: null,
+        ...(said !== null ? { over: said } : {}), ...(probe ? { probe } : {}), ...(recent ? { echoRef: recent } : {}),
+      };
+      if (probe) return;
       this.out('rem:speech_started', { utt: r.utt.n });
       return;
     }
     const u = r.utt;
     if (!u) return;
     r.utt = null;
-    this.out('rem:speech_stopped', { utt: u.n });
+    if (!u.probe) this.out('rem:speech_stopped', { utt: u.n });
     const t0 = this.deps.now();
     const end = Math.min(Math.round(ev.atMs * (RATE / 1000)), s.length);
     // Nothing said since the last live text: it already is the final (no Whisper run, no wait).
     const reuse = u.tail && u.tail.from === u.fixedTo && this.silentFrom(r, u.tail.to, end);
     const tail = reuse ? u.tail!.text : await this.span(r, s, u.fixedTo, end);
+    if (r.cancelled) return;
     const text = join(u.fixed, tail);
     const speech = this.speechSecs(r, u.from, end);
     const why = speech < MIN_SPEECH_SECS ? 'too short' : !/\p{L}/u.test(text) ? 'no words' : JUNK_RE.test(text) ? 'noise text' : '';
@@ -334,10 +352,14 @@ export class RemListener {
       this.out('rem:partial', { utt: u.n, text: '', final: true });
       return;
     }
-    if (u.over !== undefined && !u.cut) {
-      if (echoOf(text, `${u.over} ${this.herVoice() ?? ''}`)) { this.dropEcho(r, u, 'end'); return; }
-      this.cutHer(u, text);
+    if (this.isEcho(u, text)) { this.dropEcho(r, u, 'end'); return; }
+    if (u.probe) {
+      this.gate.skip();
+      this.deps.log(`[rem] utterance ${u.n} over her voice not answered (echo gate not armed)`);
+      return;
     }
+    // Already quiet: nothing to cut off — just his turn.
+    if (u.over !== undefined && !u.cut && this.herVoice() !== null) this.cutHer(u, text);
     r.text = text;
     this.out('rem:partial', { utt: u.n, text, final: true });
     this.deps.log(`[rem] heard ${text.length} chars (speech ${speech.toFixed(1)}s, end by ${ev.by}, partials ${u.partials}, final +${this.deps.now() - t0}ms)`);
@@ -355,13 +377,13 @@ export class RemListener {
     }
     const tail = await this.span(r, s, u.fixedTo, end);
     u.tail = { from: u.fixedTo, to: end, text: tail };
-    if (r.utt !== u) return;   // ended meanwhile: the final says it
+    if (r.utt !== u || r.cancelled) return;   // ended meanwhile: the final says it
     const text = join(u.fixed, tail);
+    if (text && this.isEcho(u, text)) { this.dropEcho(r, u, 'live'); return; }
+    if (u.probe) return;   // not shown, never cuts
     if (u.over !== undefined && !u.cut && text) {
-      const now = this.herVoice();
-      if (echoOf(text, `${u.over} ${now ?? ''}`)) { this.dropEcho(r, u, 'live'); return; }
       // Two of his own words while she still talks: she stops. Quiet already: just his turn.
-      if (now === null) delete u.over;
+      if (this.herVoice() === null) delete u.over;
       else if (text.split(/\s+/).filter(Boolean).length >= 2) this.cutHer(u, text);
     }
     u.partials++;
@@ -373,15 +395,23 @@ export class RemListener {
     }
   }
 
+  /** Her words coming back: compared with what she said around its start and says now. */
+  private isEcho(u: Utt, text: string): boolean {
+    if (u.cut || (u.over === undefined && !u.echoRef)) return false;
+    return echoOf(text, [u.echoRef, u.over, this.herVoice()].filter(Boolean).join(' '));
+  }
+
   /** Her own voice came back through the microphone: not his utterance. */
   private dropEcho(r: Rec, u: Utt, at: string): void {
     if (r.utt === u) { r.utt = null; r.turns.reset(); }
+    this.gate.echo();
     this.deps.log(`[rem] echo dropped utterance ${u.n} (${at})`);
-    this.out('rem:partial', { utt: u.n, text: '', final: true });
+    if (!u.probe) this.out('rem:partial', { utt: u.n, text: '', final: true });
   }
 
   private cutHer(u: Utt, text: string): void {
     u.cut = true;
+    this.gate.skip();
     this.deps.log(`[rem] interrupted by utterance ${u.n} (${text.split(/\s+/).length} words)`);
     this.deps.interrupt?.();
   }

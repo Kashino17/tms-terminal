@@ -12,7 +12,8 @@ const MIN_FRAMES = 30;
 export class EchoGate {
   private sum = 0;
   private frames = 0;
-  private starts = 0;
+  private echoed = false;
+  private void_ = false;
   private was = false;
   private clean = 0;
 
@@ -27,16 +28,20 @@ export class EchoGate {
     return line;
   }
 
-  /** The detector started an utterance while she spoke. */
-  start(): void { if (this.was) this.starts++; }
+  /** Her own voice came back as an utterance: proof of echo, interrupting off. */
+  echo(): void { this.echoed = true; this.clean = 0; }
+
+  /** He really talked over her: this answer measures him, not her echo — it does not count. */
+  skip(): void { this.void_ = true; }
 
   private close(): string | null {
-    const frames = this.frames, starts = this.starts;
+    const frames = this.frames, echoed = this.echoed, skipped = this.void_;
     const mean = frames ? this.sum / frames : 0;
-    this.sum = 0; this.frames = 0; this.starts = 0;
+    this.sum = 0; this.frames = 0; this.echoed = false; this.void_ = false;
+    if (skipped && !echoed) return `[rem] echo probe: skipped (he spoke over her) (${this.clean}/${NEED}${this.armed ? ', interrupting armed' : ''})`;
     if (frames < MIN_FRAMES) return null;
-    const ok = mean < MAX_MEAN && starts === 0;
+    const ok = mean < MAX_MEAN && !echoed;
     this.clean = ok ? Math.min(NEED, this.clean + 1) : 0;
-    return `[rem] echo probe: mean ${mean.toFixed(2)}, starts ${starts}, ${(frames * 0.032).toFixed(1)}s → ${ok ? 'clean' : 'echo'} (${this.clean}/${NEED}${this.armed ? ', interrupting armed' : ''})`;
+    return `[rem] echo probe: mean ${mean.toFixed(2)}, ${echoed ? 'echo heard' : 'no echo heard'}, ${(frames * 0.032).toFixed(1)}s → ${ok ? 'clean' : 'echo'} (${this.clean}/${NEED}${this.armed ? ', interrupting armed' : ''})`;
   }
 }

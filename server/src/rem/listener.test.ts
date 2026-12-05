@@ -57,6 +57,8 @@ function setup(over: Partial<ListenerDeps> = {}) {
   }
   return { l, sent, heard, logs, stream, total: () => offset, deps };
 }
+/** Her sentence in the fakes' words (an echo of it is a run of "wort"). */
+const HER = Array(60).fill('wort').join(' ') + '.';
 const frames = (...plan: Array<[number, number]>) => plan.flatMap(([v, n]) => Array(n).fill(v));
 const of = (sent: Array<{ type: string; payload: Record<string, unknown> }>, type: string) => sent.filter((m) => m.type === type).map((m) => m.payload);
 
@@ -234,10 +236,14 @@ test('nach dem letzten Teiltext nichts mehr gesagt → er ist das Endergebnis, o
   assert.equal(heard[0].split(' ').length, 30);
 });
 
-const armedGate = () => ({ armed: true, feed: () => null, start: () => {} });
+function gateFake(armed: boolean) {
+  const calls: string[] = [];
+  return { calls, armed, feed: () => null, echo: () => { calls.push('echo'); }, skip: () => { calls.push('skip'); } };
+}
+const armedGate = () => gateFake(true);
 
 test('Ins-Wort-fallen nur bei echter Sprache, nicht bei Rems Echo', async () => {
-  let said: string | null = 'wort wort wort wort.';
+  let said: string | null = HER;
   let interrupts = 0;
   const { l, heard, logs, stream } = setup({ speaking: () => said, interrupt: () => { interrupts++; }, gate: armedGate() });
   l.handle({ type: 'dictation:start', payload: { id: 'rem-e', format: 'adts', mode: 'free' } });
@@ -255,22 +261,89 @@ test('Ins-Wort-fallen nur bei echter Sprache, nicht bei Rems Echo', async () => 
 
 test('Echo-Tor nicht scharf: was während ihrer Stimme kommt, zählt nicht — danach normal', async () => {
   let said: string | null = 'Game Build ist fertig.';
-  let interrupts = 0, starts = 0;
-  const gate = { armed: false, feed: () => null, start: () => { starts++; } };
+  let interrupts = 0;
+  const gate = gateFake(false);
   const { l, sent, heard, stream } = setup({ speaking: () => said, interrupt: () => { interrupts++; }, gate });
   l.handle({ type: 'dictation:start', payload: { id: 'rem-g', format: 'adts', mode: 'free' } });
   await stream('rem-g', frames([5, 10], [90, 30], [5, 30]));
   assert.equal(interrupts, 0);
   assert.deepEqual(heard, []);
   assert.equal(of(sent, 'rem:speech_started').length, 0, 'nicht einmal angezeigt');
-  assert.ok(starts > 0, 'der Fehlstart zählt fürs Tor');
+  assert.deepEqual(gate.calls, ['skip'], 'seine Worte (kein Echo): die Antwort zählt nicht fürs Tor, entschärft aber nicht');
   said = null;
   await stream('rem-g', frames([90, 30], [5, 30]));
   assert.equal(heard.length, 1);
 });
 
+test('Echo-Tor nicht scharf: ihr Echo wird erkannt und entschärft', async () => {
+  const gate = gateFake(false);
+  const { l, heard, stream } = setup({ speaking: () => HER, interrupt: () => {}, gate });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-h', format: 'adts', mode: 'free' } });
+  await stream('rem-h', frames([5, 10], [90, 30], [5, 30]));
+  assert.deepEqual(heard, []);
+  assert.ok(gate.calls.length >= 1 && gate.calls.every((c) => c === 'echo'), gate.calls.join());
+});
+
+test('Ins-Wort-fallen meldet dem Tor: keine Messung, kein Echo (Review #1)', async () => {
+  const gate = armedGate();
+  const { l, stream } = setup({ speaking: () => 'Game Build ist fertig.', interrupt: () => {}, gate });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-i', format: 'adts', mode: 'free' } });
+  await stream('rem-i', frames([5, 10], [90, 30], [5, 30]));
+  assert.deepEqual(gate.calls, ['skip']);
+});
+
+test('Nachhall nach ihrem Stück wird nicht zu seiner Äußerung (Review #2)', async () => {
+  let interrupts = 0;
+  const { l, heard, stream } = setup({ speaking: () => null, recent: () => HER, interrupt: () => { interrupts++; }, gate: gateFake(false) });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-t', format: 'adts', mode: 'free' } });
+  await stream('rem-t', frames([5, 10], [90, 30], [5, 30]));
+  assert.deepEqual(heard, []);
+  assert.equal(interrupts, 0);
+});
+
+test('Nach ihrem Stück: seine eigenen Worte zählen normal', async () => {
+  const { l, heard, stream } = setup({ speaking: () => null, recent: () => 'Game Build ist fertig.', interrupt: () => {}, gate: gateFake(false) });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-u', format: 'adts', mode: 'free' } });
+  await stream('rem-u', frames([5, 10], [90, 30], [5, 30]));
+  assert.equal(heard.length, 1);
+});
+
+test('Freisprechen: was beim Ende der Aufnahme noch offen ist, wird nicht nachgereicht (Review #4)', async () => {
+  const { l, heard, stream, total } = setup();
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-f', format: 'adts', mode: 'free' } });
+  await stream('rem-f', frames([5, 10], [90, 20], [5, 30], [90, 15]));   // a sentence, then a new one starts
+  assert.equal(heard.length, 1);
+  l.handle({ type: 'dictation:end', payload: { id: 'rem-f', totalBytes: total() } });
+  await l.idle();
+  assert.equal(heard.length, 1, 'das Bruchstück ersetzt nicht die Antwort auf den ganzen Satz');
+});
+
+test('Abbruch mitten im Durchlauf: kein heard() mehr (Review #10)', async () => {
+  let release: () => void = () => {};
+  let slow = false, hanging = false;
+  const { l, heard, stream, total } = setup({
+    vad: {
+      probs: async (id: string, pcm: Float32Array) => {
+        if (slow) { hanging = true; await new Promise<void>((r) => { release = r; }); }
+        return fakeVad.probs(id, pcm);
+      },
+      reset: () => {},
+    },
+  });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-c', format: 'adts', mode: 'free' } });
+  await stream('rem-c', frames([5, 10], [90, 20]));
+  slow = true;
+  // The pause that ends his sentence arrives in one piece; rating it hangs (Silero busy).
+  l.handle({ type: 'dictation:chunk', payload: { id: 'rem-c', offset: total(), data: Buffer.from(frames([5, 30])).toString('base64') } });
+  while (!hanging) await new Promise((r) => setTimeout(r, 2));
+  l.handle({ type: 'dictation:cancel', payload: { id: 'rem-c' } });   // muted
+  release();
+  await new Promise((r) => setTimeout(r, 30)); await l.idle();
+  assert.deepEqual(heard, []);
+});
+
 test('Halten (ptt) ist nie Echo: das Handy hat sie schon gestoppt', async () => {
-  const { l, heard, stream, total } = setup({ speaking: () => 'wort wort wort.', interrupt: () => {}, gate: { armed: false, feed: () => null, start: () => {} } });
+  const { l, heard, stream, total } = setup({ speaking: () => 'wort wort wort.', interrupt: () => {}, gate: gateFake(false) });
   l.handle({ type: 'dictation:start', payload: { id: 'rem-p', format: 'adts', mode: 'ptt' } });
   await stream('rem-p', frames([5, 5], [90, 20], [5, 5]));
   l.handle({ type: 'dictation:end', payload: { id: 'rem-p', totalBytes: total() } });
@@ -286,4 +359,17 @@ test('Echo-Messung: der Listener meldet je Antwort eine Zeile', async () => {
   said = null;
   await stream('rem-m', frames([5, 10]));
   assert.ok(logs.some((m) => /echo probe: mean 0\.05/.test(m)), logs.join('\n'));
+});
+
+test('Sie ist schon still, wenn sein Satz endet: kein Unterbrechen, nur seine Worte', async () => {
+  let said: string | null = 'Game Build ist fertig.';
+  let interrupts = 0;
+  // One word of live text while she still speaks: no interruption yet.
+  const { l, heard, stream } = setup({ speaking: () => said, interrupt: () => { interrupts++; }, gate: armedGate(), transcribe: async (x) => (x.some((v) => v >= 0.5) ? 'Stopp.' : '') });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-q', format: 'adts', mode: 'free' } });
+  await stream('rem-q', frames([5, 10], [90, 20], [5, 10]));
+  said = null;                                        // her piece is over before his turn ends
+  await stream('rem-q', frames([5, 30]));
+  assert.deepEqual(heard, ['Stopp.']);
+  assert.equal(interrupts, 0, 'nichts mehr zu unterbrechen');
 });

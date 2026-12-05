@@ -37,13 +37,30 @@ test('echoOf: Teil ihres Satzes ist Echo, eigene Worte nicht', () => {
   assert.equal(echoOf('Stopp, warte mal', 'Game Build ist fertig. Soll ich die Tests starten?'), false);
   assert.equal(echoOf('nein lass das', 'Soll ich die Tests starten?'), false);
   assert.equal(echoOf('', 'irgendwas'), false);
+  // Short answers that reuse her words are his (review #3).
+  assert.equal(echoOf('Ja, bitte', 'Soll ich Ja drücken?'), false);
+  assert.equal(echoOf('Ja', 'Soll ich Ja drücken?'), false);
+  assert.equal(echoOf('die Tests starten', 'Soll ich die Tests starten?'), true);
 });
 
-test('EchoGate: scharf erst nach drei sauberen Antworten, ein Fehlstart setzt zurück', () => {
+test('SpeechTracker.recent: ihr Nachhall zählt noch 2,5 s nach dem Stück (Verarbeitung hinkt hinterher)', () => {
+  let now = 0;
+  const t = new SpeechTracker(() => now);
+  t.sent(speech(1, 0, 'Game Build ist fertig.', 1000)); t.played(0);
+  now = 1600;
+  assert.equal(t.now(), null);
+  assert.equal(t.recent(), 'Game Build ist fertig.');
+  now = 1000 + 2600;
+  assert.equal(t.recent(), null);
+  t.sent(speech(2, 0, 'Neu.', 1000)); t.played(0); t.stopped();
+  assert.equal(t.recent(), 'Neu.', 'auch gestoppt hallt es kurz nach');
+});
+
+test('EchoGate: scharf erst nach drei sauberen Antworten, ein Echo setzt zurück', () => {
   const g = new EchoGate();
-  const answer = (prob: number, starts = 0) => {
+  const answer = (prob: number, echo = false) => {
     for (let i = 0; i < 60; i++) g.feed([prob], true);   // ~2 s of her voice
-    for (let i = 0; i < starts; i++) g.start();
+    if (echo) g.echo();
     return g.feed([0.05], false);
   };
   assert.equal(g.armed, false);
@@ -52,14 +69,26 @@ test('EchoGate: scharf erst nach drei sauberen Antworten, ein Fehlstart setzt zu
   assert.equal(g.armed, false);
   answer(0.1);
   assert.equal(g.armed, true, '3 × sauber');
-  answer(0.05, 1);
-  assert.equal(g.armed, false, 'Fehlstart → aus');
+  answer(0.05, true);
+  assert.equal(g.armed, false, 'Echo erkannt → aus');
   answer(0.05); answer(0.05);
   assert.equal(g.armed, false);
   answer(0.05);
   assert.equal(g.armed, true);
   answer(0.4);
   assert.equal(g.armed, false, 'lautes Echo → aus');
+});
+
+test('EchoGate: echtes Ins-Wort-fallen entschärft nicht (Review #1)', () => {
+  const g = new EchoGate();
+  const clean = () => { for (let i = 0; i < 60; i++) g.feed([0.05], true); g.feed([0.05], false); };
+  clean(); clean(); clean();
+  assert.equal(g.armed, true);
+  for (let i = 0; i < 30; i++) g.feed([0.05], true);
+  g.skip();                                              // he talks over her: this answer is no measurement
+  for (let i = 0; i < 30; i++) g.feed([0.95], true);
+  assert.match(g.feed([0.05], false) ?? '', /skipped/);
+  assert.equal(g.armed, true);
 });
 
 test('EchoGate: zu kurze Stücke zählen nicht', () => {

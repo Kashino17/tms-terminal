@@ -148,6 +148,7 @@ test('Zuhörer kennt ihre laufende Stimme, Unterbrechen erreicht die Sitzung', (
   assert.equal(ctl.speaking(), 'Hallo du.');
   c.handle({ type: 'rem:stop' });
   assert.equal(ctl.speaking(), null, 'gestoppt = still');
+  assert.equal(ctl.recent(), 'Hallo du.', 'ihr Nachhall zählt noch kurz');
   ctl.interrupt();
   assert.ok(calls.includes('interrupt'));
 });

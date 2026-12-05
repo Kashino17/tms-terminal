@@ -32,14 +32,15 @@ class RemMicModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ct
 
     override fun getConstants(): Map<String, Any> = mapOf("echoCancel" to AcousticEchoCanceler.isAvailable())
 
-    @Volatile private var running = false
-    private var worker: Thread? = null
+    /** One recording: its own stop flag, so a late old thread never records on (review #8). */
+    private class Run { @Volatile var stop = false; var thread: Thread? = null }
+    private var current: Run? = null
 
-    private fun emit(db: Double) {
+    private fun emit(event: String, fill: (com.facebook.react.bridge.WritableMap) -> Unit) {
         try {
             val map = Arguments.createMap()
-            map.putDouble("db", db)
-            reactApplicationContext.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java).emit("RemMicLevel", map)
+            fill(map)
+            reactApplicationContext.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java).emit(event, map)
         } catch (_: Throwable) { /* JS side gone */ }
     }
 
@@ -68,15 +69,15 @@ class RemMicModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ct
             enc.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             enc.start()
             rec.startRecording()
-            running = true
             val out = FileOutputStream(file)
-            worker = Thread({ loop(rec, enc, out, aec, ns) }, "rem-mic").also { it.start() }
+            val run = Run()
+            run.thread = Thread({ loop(run, rec, enc, out, aec, ns) }, "rem-mic").also { it.start() }
+            current = run
             val res = Arguments.createMap()
             res.putString("uri", "file://${file.absolutePath}")
             res.putBoolean("aec", aec?.enabled == true)
             promise.resolve(res)
         } catch (e: Throwable) {
-            running = false
             promise.reject("rem_mic", e.message ?: "Aufnahme fehlgeschlagen", e)
         }
     }
@@ -85,21 +86,24 @@ class RemMicModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ct
     fun stop(promise: Promise) { stopNow(); promise.resolve(null) }
 
     private fun stopNow() {
-        running = false
-        val w = worker; worker = null
-        try { w?.join(1500) } catch (_: InterruptedException) {}
+        val run = current ?: return
+        current = null
+        run.stop = true
+        try { run.thread?.join(1500) } catch (_: InterruptedException) {}
     }
 
-    private fun loop(rec: AudioRecord, enc: MediaCodec, out: FileOutputStream, aec: AcousticEchoCanceler?, ns: NoiseSuppressor?) {
+    private fun loop(run: Run, rec: AudioRecord, enc: MediaCodec, out: FileOutputStream, aec: AcousticEchoCanceler?, ns: NoiseSuppressor?) {
         val pcm = ShortArray(1600)   // 100 ms
         val bytes = ByteArray(pcm.size * 2)
         val info = MediaCodec.BufferInfo()
         var pts = 0L
         var frame = ByteArray(0)
         fun drain(end: Boolean) {
+            // At the end: until end-of-stream (the last words of a held sentence), at most 500 ms.
+            val deadline = System.nanoTime() + 500_000_000L
             while (true) {
                 val i = enc.dequeueOutputBuffer(info, if (end) 10_000 else 0)
-                if (i < 0) { if (!end || i == MediaCodec.INFO_TRY_AGAIN_LATER) return else continue }
+                if (i < 0) { if (!end || System.nanoTime() > deadline) return else continue }
                 val buf = enc.getOutputBuffer(i)
                 if (buf != null && info.size > 0 && info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG == 0) {
                     if (frame.size < info.size) frame = ByteArray(info.size)
@@ -111,10 +115,17 @@ class RemMicModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ct
             }
         }
         try {
-            while (running) {
+            while (!run.stop) {
                 val n = rec.read(pcm, 0, pcm.size)
-                if (n <= 0) continue
-                emit(RemAdts.dbfs(pcm, n))
+                if (n == 0) continue
+                if (n < 0) {
+                    // Dead input (route change, audioserver restart): no busy loop — JS restarts us (review #5).
+                    Log.w("RemMic", "read failed: $n")
+                    if (!run.stop) emit("RemMicError") { it.putInt("code", n) }
+                    break
+                }
+                val db = RemAdts.dbfs(pcm, n)
+                emit("RemMicLevel") { it.putDouble("db", db) }
                 for (k in 0 until n) { bytes[2 * k] = (pcm[k].toInt() and 0xFF).toByte(); bytes[2 * k + 1] = (pcm[k].toInt() shr 8).toByte() }
                 var off = 0
                 while (off < n * 2) {

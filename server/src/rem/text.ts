@@ -212,12 +212,19 @@ const words = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/
 
 /**
  * Heard words that are Rem's own sentence coming back through the microphone:
- * at least half of them occur in what she is saying (live text is a slice of it,
- * so a whole-string likeness would not work).
+ * at least 2 words, and ≥ 70 % of them appear in her sentence in the same order
+ * (live text is a slice of it). "Ja, bitte" to "Soll ich Ja drücken?" is his.
  */
 export function echoOf(heard: string, said: string): boolean {
   const h = words(heard);
-  if (!h.length) return false;
-  const s = new Set(words(said));
-  return h.filter((w) => s.has(w)).length / h.length >= 0.5;
+  if (h.length < 2) return false;
+  const s = words(said);
+  // Longest common subsequence: the heard words in her order.
+  let prev = new Array<number>(s.length + 1).fill(0);
+  for (const w of h) {
+    const cur = [0];
+    for (let j = 1; j <= s.length; j++) cur[j] = w === s[j - 1] ? prev[j - 1] + 1 : Math.max(prev[j], cur[j - 1]);
+    prev = cur;
+  }
+  return prev[s.length] / h.length >= 0.7;
 }
