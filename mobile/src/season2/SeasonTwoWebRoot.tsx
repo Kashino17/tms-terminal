@@ -950,7 +950,13 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
   const lastUpdCheck = useRef(0);
   const runUpdCheck = useCallback(async (manual: boolean) => {
     lastUpdCheck.current = Date.now();
-    const up = await checkForUpdate().catch(() => null);
+    let failed = '';
+    const up = await checkForUpdate().catch((e: Error) => { failed = e?.message || 'unbekannter Fehler'; return null; });
+    if (failed) {
+      // Never "up to date" when GitHub could not be asked.
+      if (manual) call('toast', `Update-Prüfung fehlgeschlagen: ${failed}`);
+      return;
+    }
     if (!up) {
       if (manual) call('toast', `Du bist auf dem neuesten Stand (v${getCurrentVersion()})`);
       return;

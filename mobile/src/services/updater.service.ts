@@ -5,7 +5,7 @@ import * as TaskManager from 'expo-task-manager';
 import * as Notifications from 'expo-notifications';
 import * as FileSystem from 'expo-file-system';
 import * as IntentLauncher from 'expo-intent-launcher';
-import { apkFileName, shouldReport } from './update.core.mjs';
+import { apkFileName, releaseFromPageUrl, shouldReport } from './update.core.mjs';
 
 // ── Config ──────────────────────────────────────────────────────────────────
 const GITHUB_REPO = 'Kashino17/tms-terminal';
@@ -58,7 +58,8 @@ export async function checkForUpdate(): Promise<{
     });
     clearTimeout(timeout);
 
-    if (!res.ok) return null;
+    // API refused (rate limit 60/h per IP, shared on mobile networks): the release page has no limit.
+    if (!res.ok) return checkViaReleasePage(`GitHub-API ${res.status}`);
 
     const release: GitHubRelease = await res.json();
     const remoteVersion = release.tag_name;
@@ -76,9 +77,29 @@ export async function checkForUpdate(): Promise<{
       releaseUrl: release.html_url,
       size: apk.size,
     };
-  } catch {
-    return null;
+  } catch (e) {
+    if (e instanceof UpdateCheckError) throw e;
+    return checkViaReleasePage((e as Error)?.message ?? 'Netzwerk');
   }
+}
+
+/** The check itself failed — never to be shown as "up to date". */
+export class UpdateCheckError extends Error {}
+
+async function checkViaReleasePage(why: string): Promise<{ version: string; changelog: string; downloadUrl: string; releaseUrl: string; size: number } | null> {
+  let res: Response;
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    res = await fetch(`https://github.com/${GITHUB_REPO}/releases/latest`, { method: 'HEAD', signal: controller.signal });
+    clearTimeout(timeout);
+  } catch {
+    throw new UpdateCheckError(`GitHub nicht erreichbar (${why})`);
+  }
+  const rel = releaseFromPageUrl(res.url, GITHUB_REPO);
+  if (!rel) throw new UpdateCheckError(`GitHub antwortet nicht wie erwartet (${why})`);
+  if (compareSemver(rel.version, getCurrentVersion()) <= 0) return null;
+  return { ...rel, changelog: '', size: 0 };
 }
 
 /**

@@ -18,3 +18,19 @@ export function apkFileName(version) {
   const v = String(version).replace(/^v/, '').replace(/[^0-9A-Za-z.-]/g, '').replace(/\.\.+/g, '.').replace(/^\.+/, '');
   return `TMS-Terminal-${v}.apk`;
 }
+
+/**
+ * Ausweichweg, wenn die GitHub-API nicht antwortet (60 Abfragen/h je IP — im
+ * Mobilfunk teilen sich viele Handys eine IP): github.com/<repo>/releases/latest
+ * leitet auf …/releases/tag/<version> weiter; die APK heißt wie im CI-Release.
+ */
+export function releaseFromPageUrl(url, repo) {
+  const m = new RegExp(`^https://github\\.com/${repo.replace(/[.]/g, '\\.')}/releases/tag/(v\\d+\\.\\d+\\.\\d+)$`).exec(String(url));
+  if (!m) return null;
+  const tag = m[1];
+  return {
+    version: tag,
+    downloadUrl: `https://github.com/${repo}/releases/download/${tag}/TMS-Terminal-${tag}.apk`,
+    releaseUrl: `https://github.com/${repo}/releases/tag/${tag}`,
+  };
+}
