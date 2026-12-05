@@ -79,12 +79,17 @@ export class SessionMirror {
   onTitle(listener: (title: string) => void): void { this.titleListener = listener; }
 
   /** Denselben Byte-Strom füttern, der auch zum Client geht (Reihenfolge zählt). */
+  /** Goes up with every byte fed and every resize: an unchanged number means an unchanged screen. */
+  version = 0;
+
   feed(data: string): void {
+    this.version++;
     this.term.write(data);
   }
 
   /** Im Gleichschritt mit der PTY halten — sofort, ohne Debounce (reflowt nur den Spiegel). */
   resize(cols: number, rows: number): void {
+    this.version++;
     if (this.term.cols === cols && this.term.rows === rows) return;
     this.term.resize(cols, rows);
   }

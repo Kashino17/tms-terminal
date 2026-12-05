@@ -178,3 +178,15 @@ test('screen() kürzt nie über den Cursor hinaus', async () => {
   assert.equal(s.cursorY, 4);
   assert.equal(s.rows.length, 5);
 });
+
+test('version: steigt mit jedem Byte, bleibt ohne neue Ausgabe gleich (Rem pollt nur Geändertes)', async () => {
+  const m = new SessionMirror(20, 5);
+  const v0 = m.version;
+  m.feed('hallo');
+  await m.flushed();
+  const v1 = m.version;
+  assert.ok(v1 > v0);
+  await m.flushed();
+  assert.equal(m.version, v1);
+  m.dispose();
+});

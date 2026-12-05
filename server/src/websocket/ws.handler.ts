@@ -1,3 +1,4 @@
+import { orphanSessions, ORPHAN_CHECK_MS } from './orphans';
 import { ProcessWatch } from '../terminal/process.watch';
 import type WebSocket from 'ws';
 import type { ClientMessage, ServerMessage } from '../../../shared/protocol';
@@ -50,6 +51,11 @@ import {
 // Der Titel eines Terminals gehoert dem Server (titles.store.ts): so ueberlebt
 // er eine Neuinstallation der App und ist auf jedem Geraet derselbe.
 const liveSockets = new Set<WebSocket>();
+/** Which terminals each app connection has on its screen (for finding lost ones). */
+const ownedBySocket = new Map<WebSocket, Set<string>>();
+/** A rate-limited create/reattach waits this long per try (the bucket refills 20/s). */
+const RETRY_MS = 150;
+const MAX_RETRIES = 40;
 /** Closed elsewhere (the watch): end the PTY, forget the title, every app drops the card. */
 export function closeTerminalExternally(sessionId: string): boolean {
   if (!globalManager.getSession(sessionId)) return false;
@@ -355,6 +361,14 @@ export function handleConnection(ws: WebSocket, ip: string): void {
 
   logger.success(`Client connected: ${ip}`);
   liveSockets.add(ws);
+  ownedBySocket.set(ws, ownedSessions);
+  // Terminals no app has on screen (a lost tab): hand them to this app as cards again.
+  const orphanTimer = setTimeout(() => {
+    if (ws.readyState !== 1) return;
+    const lost = orphanSessions(globalManager.listSessions().map((s) => s.id), ownedBySocket.values());
+    if (lost.length) logger.info(`Verwaiste Terminals an die App: ${lost.map((id) => id.slice(0, 8)).join(', ')}`);
+    for (const id of lost) send(ws, { type: 'terminal:spawned', sessionId: id, payload: { title: titleStore.get(id) ?? null } } as unknown as ServerMessage);
+  }, ORPHAN_CHECK_MS);
   send(ws, { type: 'terminal:titles', payload: { titles: titleStore.all() } });
   send(ws, { type: 'terminal:cli', payload: { clis: readerWatch.all(), full: true } });
   // Woran jedes Terminal arbeitet: der ganze Stand jetzt, danach nur Wechsel —
@@ -647,6 +661,8 @@ export function handleConnection(ws: WebSocket, ip: string): void {
     return true;
   };
 
+  /** Rate-limited create/reattach messages waiting for the bucket: raw → tries so far. */
+  const retries = new WeakMap<Buffer, number>();
   ws.on('message', (raw: Buffer) => {
     let msg: ClientMessage;
     try {
@@ -658,6 +674,15 @@ export function handleConnection(ws: WebSocket, ip: string): void {
 
     // ── Rate limiting ────────────────────────────────────────────────
     if (!rateLimiter.consume(msg.type)) {
+      // A create/reattach is never dropped: it waits for the bucket instead. An error
+      // for a reattach made the app think the terminal had died — it threw the card away
+      // and started a fresh shell, while the real one (Claude inside) ran on unseen
+      // (field 05.12.: three ghost terminals after one reconnect storm).
+      if ((msg.type === 'terminal:create' || msg.type === 'terminal:reattach') && (retries.get(raw) ?? 0) < MAX_RETRIES) {
+        retries.set(raw, (retries.get(raw) ?? 0) + 1);
+        setTimeout(() => { if (ws.readyState === 1) ws.emit('message', raw, false); }, RETRY_MS);
+        return;
+      }
       // Drops are rare with the generous buckets — but a silently dropped
       // create/reattach would leave a ghost card and a dropped transcribe a
       // stuck spinner, so those get an explicit error back.
@@ -1422,6 +1447,8 @@ export function handleConnection(ws: WebSocket, ip: string): void {
 
   ws.on('close', () => {
     liveSockets.delete(ws);
+    ownedBySocket.delete(ws);
+    clearTimeout(orphanTimer);
     stopActivity();
     rem.dispose();
     stopSpeech();

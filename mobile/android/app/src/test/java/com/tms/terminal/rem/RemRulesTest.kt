@@ -54,4 +54,17 @@ class RemRulesTest {
         assertFalse(RemRules.isTms("com.whatsapp", "com.tms.terminal"))
         assertFalse(RemRules.isTms(null, "com.tms.terminal"))
     }
+
+    // ── lock screen + the real window list (field 05.12.) ──
+    @Test fun hiddenOnTheLockScreen() = assertFalse(RemRules.visible(enabled = true, configured = true, appForeground = false, snoozedUntil = 0, now = 1, busy = false, locked = true))
+    @Test fun lockScreenWinsOverBusy() = assertFalse(RemRules.visible(enabled = true, configured = true, appForeground = false, snoozedUntil = 0, now = 1, busy = true, locked = true))
+
+    @Test fun frontIsTheTopApplicationWindow() =
+        assertEquals("com.whatsapp", RemRules.frontFromWindows(listOf(RemRules.AppWindow(3, "com.android.chrome"), RemRules.AppWindow(7, "com.whatsapp")), "x", "com.tms.terminal"))
+    @Test fun tmsAnywhereOnScreenCounts() =
+        assertEquals("com.tms.terminal", RemRules.frontFromWindows(listOf(RemRules.AppWindow(9, "com.whatsapp"), RemRules.AppWindow(2, "com.tms.terminal")), "x", "com.tms.terminal"))
+    @Test fun noReadableAppWindowKeepsTheLastAnswer() =
+        assertEquals("x", RemRules.frontFromWindows(listOf(RemRules.AppWindow(4, null)), "x", "com.tms.terminal"))
+    @Test fun noAppWindowAtAllKeepsTheLastAnswer() =
+        assertEquals("x", RemRules.frontFromWindows(emptyList(), "x", "com.tms.terminal"))
 }

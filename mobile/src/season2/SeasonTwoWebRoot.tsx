@@ -149,6 +149,11 @@ interface Props {
   navigation: NativeStackNavigationProp<RootStackParamList, 'SeasonTwo'>;
 }
 
+/** Only "not found" means the terminal is gone on the Mac; anything else is passing. */
+export function sessionGone(message: unknown): boolean {
+  return typeof message !== 'string' || /not found|nicht gefunden/i.test(message);
+}
+
 export function SeasonTwoWebRoot({ navigation }: Props) {
   const insets = useSafeAreaInsets();
   // iOS lays the keyboard OVER the WebView (Android resizes the window). Shrink the
@@ -193,6 +198,8 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
   /** Weitere erreichbare Geräte neben dem Hauptserver — ihre Terminals stehen mit in der Leiste. */
   const [peers, setPeers] = useState<S2Server[]>([]);
   const peersRef = useRef<S2Server[]>([]);
+  /** The last attach per terminal: a transient error (busy server) retries it, never drops the card. */
+  const lastAttach = useRef<Record<string, { payload: { cols: number; rows: number; fresh: boolean }; tries: number }>>({});
   const restoredPeers = useRef<Set<string>>(new Set());
   /** Sitzung des Terminals, das in der Seite gerade vorne ist (term:active). */
   const activeSidRef = useRef<string | null>(null);
@@ -648,6 +655,20 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
         const waiting = pendingFor(srvId).shift();
         call('toast', `Terminal konnte nicht erstellt werden: ${m.payload?.message ?? 'unbekannter Fehler'}`);
         if (waiting) call('sessionCreateFailed', waiting.cardId);
+        return;
+      }
+      if (m?.type === 'terminal:error' && m.sessionId && m.sessionId !== 'none' && !sessionGone(m.payload?.message)) {
+        // Ein anderer Fehler (z. B. „Zu viele Anfragen“) heißt NICHT, dass das Terminal weg
+        // ist: Karte behalten, gleich nochmal anhängen. Früher wurde hier jedes Terminal
+        // verworfen und neu gestartet — das echte lief unsichtbar weiter (Feld 05.12.).
+        const sid = m.sessionId as string;
+        const last = lastAttach.current[sid];
+        if (last && last.tries < 3) {
+          last.tries++;
+          setTimeout(() => conn.send({ type: 'terminal:reattach', sessionId: sid, payload: last.payload } as never), 1500);
+        } else {
+          call('toast', `Terminal: ${m.payload?.message ?? 'Fehler'}`);
+        }
         return;
       }
       if (m?.type === 'terminal:error' && m.sessionId && m.sessionId !== 'none') {
@@ -1704,16 +1725,15 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
         break;
       }
 
-      case 'terminal:attach':
-        connFor(payload.sessionId)?.send({
-          type: 'terminal:reattach',
-          sessionId: payload.sessionId,
-          // `?? 80` would let a 0 through — the server rejects that and the
-          // terminal would never receive a single byte.
-          // `fresh`: leeres Seiten-Terminal (Kaltstart) → Server schickt Vollbild.
-          payload: { cols: payload.cols || 80, rows: payload.rows || 24, fresh: payload.fresh === true },
-        });
+      case 'terminal:attach': {
+        // `?? 80` would let a 0 through — the server rejects that and the
+        // terminal would never receive a single byte.
+        // `fresh`: leeres Seiten-Terminal (Kaltstart) → Server schickt Vollbild.
+        const attach = { cols: payload.cols || 80, rows: payload.rows || 24, fresh: payload.fresh === true };
+        lastAttach.current[payload.sessionId] = { payload: attach, tries: 0 };
+        connFor(payload.sessionId)?.send({ type: 'terminal:reattach', sessionId: payload.sessionId, payload: attach });
         break;
+      }
 
       case 'terminal:input':
         useAutoApproveStore.getState().markTyping(payload.sessionId);

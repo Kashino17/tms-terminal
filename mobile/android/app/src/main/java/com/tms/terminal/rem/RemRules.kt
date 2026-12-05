@@ -12,8 +12,10 @@ object RemRules {
      * finishes first; the X target puts her to sleep for [SNOOZE_MS].
      */
     fun visible(enabled: Boolean, configured: Boolean, appForeground: Boolean,
-                snoozedUntil: Long, now: Long, busy: Boolean): Boolean {
+                snoozedUntil: Long, now: Long, busy: Boolean, locked: Boolean = false): Boolean {
         if (!enabled || !configured) return false
+        // Never on the lock screen — not even mid-answer: locked means she is off (and costs nothing).
+        if (locked) return false
         if (busy) return true
         if (appForeground) return false
         return now >= snoozedUntil
@@ -45,4 +47,20 @@ object RemRules {
     }
 
     fun isTms(front: String?, ownPackage: String): Boolean = front == ownPackage
+
+    /** An app's window on screen: its layer (higher = more on top) and package, if readable. */
+    data class AppWindow(val layer: Int, val pkg: String?)
+
+    /**
+     * The app in front, from the window list itself (only TYPE_APPLICATION windows are handed
+     * in: keyboards, overlays, the status bar and system dialogs are other types). Single window
+     * events lied: every toast, edge panel or keyboard looked like a new app, and the bubble
+     * popped up inside TMS (field 05.12.). TMS anywhere on screen (split view) counts as in front.
+     */
+    fun frontFromWindows(apps: List<AppWindow>, current: String?, ownPackage: String): String? {
+        val known = apps.filter { !it.pkg.isNullOrEmpty() }
+        if (known.isEmpty()) return current
+        if (known.any { it.pkg == ownPackage }) return ownPackage
+        return known.maxByOrNull { it.layer }!!.pkg
+    }
 }

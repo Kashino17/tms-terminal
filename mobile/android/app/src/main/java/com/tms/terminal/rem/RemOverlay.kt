@@ -74,9 +74,10 @@ class RemOverlay(
 
     // ── speech bubble ───────────────────────────────────────────────────
     private val youWho = label("DU", Color.argb(140, 236, 232, 255))
-    private val youText = text(15f, Color.rgb(223, 234, 255), Typeface.NORMAL)
+    // Compact (field 05.12.: the bubble covered half the screen): only her latest words.
+    private val youText = text(14f, Color.rgb(223, 234, 255), Typeface.NORMAL).apply { maxLines = 2 }
     private val remWho = label("REM", Color.rgb(255, 179, 107))
-    private val remText = text(15f, Color.rgb(236, 232, 255), Typeface.BOLD)
+    private val remText = text(14f, Color.rgb(236, 232, 255), Typeface.BOLD).apply { maxLines = 3 }
     private val confTo = label("", Color.rgb(138, 184, 255))
     private val confText = text(14.5f, Color.rgb(236, 232, 255), Typeface.BOLD)
     private val confFill = View(ctx).apply { setBackgroundColor(Color.rgb(138, 184, 255)); pivotX = 0f }
@@ -186,7 +187,7 @@ class RemOverlay(
             youWho.visibility = View.VISIBLE
             youText.text = you.ifEmpty { "…" }
             youText.setTextColor(if (youFinal) Color.rgb(223, 234, 255) else Color.argb(140, 223, 234, 255))
-            youText.textSize = 15f
+            youText.textSize = 14f
             youBox.visibility = View.VISIBLE
             if (!youFinal) { remText.text = ""; remBox.visibility = View.GONE; finishConfirm(false) }
         }
@@ -292,7 +293,7 @@ class RemOverlay(
         val right = cx > w / 2
         val gap = dp(8)
         val side = if (right) circleParams.x + pad - gap - dp(8) else w - (circleParams.x + size - pad + gap) - dp(8)
-        val maxW = side.coerceIn(dp(160), dp(300))
+        val maxW = side.coerceIn(dp(160), dp(250))
         talk.measure(View.MeasureSpec.makeMeasureSpec(maxW, View.MeasureSpec.AT_MOST), View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.AT_MOST))
         val tw = talk.measuredWidth.coerceAtLeast(dp(170)).coerceAtMost(maxW)
         val th = talk.measuredHeight

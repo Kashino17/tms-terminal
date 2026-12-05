@@ -173,6 +173,68 @@ if (!PW) {
     } finally { await browser.close(); }
   });
 
+  test('Sprechblase kompakt: lange Antwort zeigt nur das Ende, ─ klappt ein (gemerkt), Tipp öffnet den Verlauf', async () => {
+    const { browser, page, errors, reload } = await boot();
+    try {
+      const say = (o) => page.evaluate((x) => window.TMSBridge.remCall('say', [x]), o);
+      await say({ you: 'Wie läuft es?', youFinal: true });
+      const long = Array.from({ length: 40 }, (_, i) => `Satz${i}`).join(' ') + ' Ende.';
+      await say({ rem: long });
+      const remP = await page.evaluate(() => document.querySelector('.rl-talk__rem p').textContent);
+      assert.ok(remP.length < 110, `nur das Ende: ${remP.length}`);
+      assert.match(remP, /^… .*Ende\.$/);
+      const h1 = await page.evaluate(() => document.querySelector('.rl-talk').getBoundingClientRect().height);
+      assert.ok(h1 < 200, `Blase klein: ${h1}`);
+      // ─ folds it to a chip, which remembers itself
+      await tap(page, '.rl-talk__hide');
+      const mini = await page.evaluate(() => { const t = document.querySelector('.rl-talk'); return { mini: t.classList.contains('is-mini'), h: t.getBoundingClientRect().height, chip: t.querySelector('.rl-talk__chip span').textContent }; });
+      assert.equal(mini.mini, true); assert.ok(mini.h < 45, `Chip flach: ${mini.h}`); assert.match(mini.chip, /Ende\./);
+      await reload();
+      await say({ you: 'Und jetzt?', youFinal: true });
+      assert.equal(await page.evaluate(() => document.querySelector('.rl-talk').classList.contains('is-mini')), true, 'eingeklappt bleibt');
+      await tap(page, '.rl-talk__chip');
+      assert.equal(await page.evaluate(() => document.querySelector('.rl-talk').classList.contains('is-mini')), false, 'Tipp klappt auf');
+      // Tap on the words: the whole conversation, across reloads
+      await say({ rem: 'Alles fertig.' });
+      await tap(page, '.rl-talk__rem');
+      const msgs = await page.evaluate(() => [...document.querySelectorAll('.rl-hist.is-on .rl-hist__m')].map((m) => m.className.replace('rl-hist__m ', '') + ':' + m.querySelector('p').textContent));
+      assert.deepEqual(msgs.slice(-4).map((m) => m.slice(0, 20)), ['is-you:Wie läuft es?', 'is-rem:Satz0 Satz1 S', 'is-you:Und jetzt?', 'is-rem:Alles fertig.']);
+      await tap(page, '[data-h="close"]');
+      assert.equal(await page.evaluate(() => document.querySelector('.rl-hist').classList.contains('is-on')), false);
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+  });
+
+  test('Sprechblase wandert beim Ziehen des Kreises mit (springt nicht erst danach)', async () => {
+    const { browser, page, errors } = await boot();
+    try {
+      await page.evaluate(() => window.TMSBridge.remCall('say', [{ you: 'Hallo', youFinal: true }]));
+      await page.waitForTimeout(600);
+      const gap = () => page.evaluate(() => { const a = document.querySelector('.rl-fab').getBoundingClientRect(), b = document.querySelector('.rl-talk').getBoundingClientRect(); return Math.round(b.top - a.top); });
+      const before = await gap();
+      const c = await center(page, '.rl-fab');
+      const cdp = await page.context().newCDPSession(page);
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: c.x, y: c.y, id: 1 }] });
+      for (let i = 1; i <= 6; i++) { await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: c.x, y: c.y - 30 * i, id: 1 }] }); await page.waitForTimeout(16); }
+      const mid = await gap();   // finger still down
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      assert.ok(Math.abs(mid - before) < 4, `mitten im Ziehen gleicher Abstand: ${before} → ${mid}`);
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+  });
+
+  test('Raum: Verlauf-Knopf zeigt, was im Raum gesagt wurde', async () => {
+    const { browser, page, errors } = await boot();
+    try {
+      await tap(page, '.rl-fab');
+      await page.evaluate(() => { window.TMSBridge.remCall('you', ['Was ist los?', true]); window.TMSBridge.remCall('speak', [{ turn: 7, seq: 0, text: 'Nichts.', ms: 300, envelope: [] }]); window.TMSBridge.remCall('speak', [{ turn: 7, seq: 1, text: 'Alles ruhig.', ms: 300, envelope: [] }]); });
+      await tap(page, '[data-act="history"]');
+      const msgs = await page.evaluate(() => [...document.querySelectorAll('.rl-hist.is-on .rl-hist__m p')].map((p) => p.textContent));
+      assert.deepEqual(msgs.slice(-2), ['Was ist los?', 'Nichts. Alles ruhig.']);
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+  });
+
   test('Raum zu: wörtliches Senden zeigt die Leiste an der Sprechblase, ✕ stoppt', async () => {
     const { browser, page, errors } = await boot();
     try {

@@ -93,6 +93,11 @@ export class TerminalManager {
    * Bytes verarbeitet hat. `null`, wenn kein Spiegel existiert (dann läuft die
    * Prompt-Erkennung auf dem alten Byte-Weg weiter).
    */
+  /** Changes whenever the session's screen may have changed (null: no mirror). */
+  screenVersion(sessionId: string): number | null {
+    return this.mirrors.get(sessionId)?.version ?? null;
+  }
+
   async getScreen(sessionId: string): Promise<ScreenView | null> {
     const mirror = this.mirrors.get(sessionId);
     if (!mirror) return null;

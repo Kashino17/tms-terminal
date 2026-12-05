@@ -80,15 +80,24 @@ let pollTimer: NodeJS.Timeout | null = null;
  * judgement auto-approve uses — so Rem knows who waits or asks, and when the
  * question is gone again.
  */
+const polledVersion = new Map<string, number>();
 async function pollScreens(): Promise<void> {
+  const alive = new Set<string>();
   for (const s of globalManager.listSessions()) {
+    alive.add(s.id);
+    // Nothing new on this screen since the last look: same judgement, no work (energy, 05.12.).
+    const v = globalManager.screenVersion(s.id);
+    if (v !== null && polledVersion.get(s.id) === v) continue;
     const screen = await globalManager.getScreen(s.id).catch(() => null);
-    if (screen) remBoard.notePrompt(s.id, classifyScreen(screen));
+    if (!screen) continue;
+    if (v !== null) polledVersion.set(s.id, v);
+    remBoard.notePrompt(s.id, classifyScreen(screen));
   }
+  for (const id of polledVersion.keys()) if (!alive.has(id)) polledVersion.delete(id);
 }
 function roomsChanged(): void {
   if (openRooms.size && !pollTimer) { pollTimer = setInterval(() => { void pollScreens(); }, SCREEN_POLL_MS); pollTimer.unref?.(); void pollScreens(); }
-  if (!openRooms.size && pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  if (!openRooms.size && pollTimer) { clearInterval(pollTimer); pollTimer = null; polledVersion.clear(); }
 }
 
 let modelCache: { id: string | null; at: number } | null = null;

@@ -1,6 +1,7 @@
 package com.tms.terminal.rem
 
 import android.Manifest
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -78,7 +79,7 @@ class RemEverywhere(
 
     init {
         androidx.core.content.ContextCompat.registerReceiver(ctx, screenReceiver, IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF); addAction(Intent.ACTION_SCREEN_ON); addAction(Intent.ACTION_USER_PRESENT)
         }, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
     }
 
@@ -88,16 +89,25 @@ class RemEverywhere(
         if (next != front) { front = next; evaluate() }
     }
 
+    /** The app windows on screen right now (the service reads the window list). */
+    fun onWindows(apps: List<RemRules.AppWindow>) {
+        val next = RemRules.frontFromWindows(apps, front, ctx.packageName)
+        if (next != front) { front = next; evaluate() }
+    }
+
     private val busy: Boolean get() = holding || upload != null || queue.busy || awaitingConfirm
 
     fun evaluate() {
         if (destroyed) return
         val now = System.currentTimeMillis()
         val screenOn = (ctx.getSystemService(Context.POWER_SERVICE) as PowerManager).isInteractive
+        val locked = (ctx.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager).isKeyguardLocked
+        // Locked or dark: she stops whatever she does — no voice, no mic, no socket.
+        if ((locked || !screenOn) && busy) { queue.stop(); dropUpload(); awaitingConfirm = false; overlay.setLevel(0f) }
         val show = screenOn && RemRules.visible(
             enabled = config.remEverywhere, configured = config.isConfigured,
             appForeground = RemRules.isTms(front, ctx.packageName),
-            snoozedUntil = config.remSnoozedUntil, now = now, busy = busy)
+            snoozedUntil = config.remSnoozedUntil, now = now, busy = busy, locked = locked)
         if (show) {
             overlay.show()
             socket.ensure()

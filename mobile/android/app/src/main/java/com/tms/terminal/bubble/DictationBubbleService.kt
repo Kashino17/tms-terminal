@@ -10,6 +10,8 @@ import android.os.Looper
 import android.util.Base64
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityWindowInfo
+import com.tms.terminal.rem.RemRules
 import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
@@ -31,6 +33,8 @@ class DictationBubbleService : AccessibilityService(), BubbleOverlay.Callbacks {
 
     companion object {
         private const val TAG = "TmsBubble"
+        /** Window events come in bursts: Rem's front check runs once after the burst. */
+        private const val REM_FRONT_MS = 150L
         private const val PUMP_MS = 2000L
         private const val LEVEL_MS = 100L
         private const val SILENCE_WATCH_MS = 2500L
@@ -192,12 +196,24 @@ class DictationBubbleService : AccessibilityService(), BubbleOverlay.Callbacks {
             event.className?.toString()?.endsWith("SoftInputWindow") == true) {
             trace?.add("Tastatur meldet sich ${event.packageName}")
         }
-        // Which app is in front decides whether Rem's bubble shows (not inside TMS).
-        if (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-            try { rem?.onWindowEvent(event.packageName?.toString(), event.className?.toString()) } catch (e: Exception) { Log.w(TAG, "rem window event", e) }
+        // Which app is in front decides whether Rem's bubble shows (not inside TMS): read from
+        // the window list itself, once per burst of window events (they come in dozens).
+        if (rem != null && (event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+                event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED)) {
+            main.removeCallbacks(remFront); main.postDelayed(remFront, REM_FRONT_MS)
         }
         if (com.tms.terminal.BuildConfig.DEBUG && event != null) Log.d(TAG, "ev ${AccessibilityEvent.eventTypeToString(event.eventType)} ${event.packageName} ${event.className} wc=${event.windowChanges}")
         scheduleEvaluate()
+    }
+
+    /** Rem's front-app check: the application windows on screen, top layer and package. */
+    private val remFront = Runnable {
+        if (destroyed) return@Runnable
+        try {
+            val apps = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
+                .map { w -> RemRules.AppWindow(w.layer, try { w.root?.packageName?.toString() } catch (_: Exception) { null }) }
+            rem?.onWindows(apps)
+        } catch (e: Exception) { Log.w(TAG, "rem front", e) }
     }
 
     /** Worker task that can never take the app process down (the service runs in it). */

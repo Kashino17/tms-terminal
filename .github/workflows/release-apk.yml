@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Rem-Diagnose: die App meldet jetzt an den Mac, wann und warum das Mikrofon an- oder ausgeht und wenn es nicht starten kann; der Mac protokolliert, wann Rems Raum oder die Blase auf- und zugeht. Damit lassen sich die restlichen Haenger von Rem genau finden. Enthaelt alles aus v1.167.3." \
+            --notes "Rem aufgeraeumt: Die Rem-Blase erscheint nicht mehr in TMS selbst und nie auf dem Sperrbildschirm (dort ist sie ganz aus, kein Akku). Rems Sprechblase ist kompakt, laesst sich mit dem Strich einklappen und folgt dem Kreis beim Ziehen; ein Tipp auf ihre Worte oeffnet den neuen Verlauf (auch im Raum oben). Terminals: Ein ueberlasteter Mac fuehrt nicht mehr dazu, dass die App Terminals verwirft und neue startet; verlorene Terminals tauchen wieder auf. Mac spart Strom: Rem liest nur noch Terminals neu, in denen sich etwas getan hat. Rem hat jetzt eine eigene Persoenlichkeit mit Vorgeschichte (Mac-Update noetig)." \
             --latest

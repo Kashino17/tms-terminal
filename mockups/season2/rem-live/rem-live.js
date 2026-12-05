@@ -41,6 +41,8 @@
     edit: '<path d="M12 20h9M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
     rem: '<path d="M12 21s-7-4.4-9.3-9A5.4 5.4 0 0 1 12 6a5.4 5.4 0 0 1 9.3 6c-2.3 4.6-9.3 9-9.3 9Z"/>',
+    chat: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"/><path d="M8.5 10.5h7M8.5 13.8h4.5"/>',
+    min: '<path d="M6 12h12"/>',
   };
   const ic = (n, w = 1.9) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${P[n]}</svg>`;
 
@@ -71,6 +73,7 @@
         <div class="rl-brand__name"><b>Rem</b> <span class="rl-brand__live">LIVE</span></div>
         <div class="rl-state"><i></i><span class="rl-state__txt">hört zu</span></div>
       </div>
+      <button class="rl-iconbtn rl-top__hist" data-act="history" aria-label="Verlauf">${ic('chat', 2.1)}</button>
       <button class="rl-radar" data-act="overview" aria-label="Alle Terminals"></button>
     </header>
     <div class="rl-cards"></div>
@@ -159,6 +162,8 @@
         try { node.setPointerCapture(e.pointerId); } catch (err) { /* already gone */ }
       }
       placeCircle(node, st.cx + dx, st.cy + dy);
+      // The speech bubble travels with the circle (it used to jump there after letting go).
+      if (talk.classList.contains('is-on')) { talk.classList.add('is-drag'); placeTalk(); }
     }, true);
     const end = (e) => {
       if (!st || e.pointerId !== st.id) return;
@@ -174,6 +179,7 @@
         try { localStorage.setItem(POS_KEY, JSON.stringify(circlePos)); } catch (err) { /* no storage */ }
         applyCirclePos();
         // The speech bubble follows the circle (it must never end up on top of it).
+        talk.classList.remove('is-drag');
         if (talk.classList.contains('is-on')) placeTalk();
         swallowClick = true; setTimeout(() => { swallowClick = false; }, 400);
       }
@@ -189,9 +195,64 @@
   addEventListener('resize', applyCirclePos);
 
   /* ---------- Sprechblase am Kreis: deine Worte, Rems Antwort, Senden-Countdown ---------- */
-  const talk = el('div', 'rl-talk', `<div class="rl-talk__you"><span class="rl-talk__who">Du</span><p></p></div><div class="rl-talk__rem"><span class="rl-talk__who">Rem</span><p></p></div><div class="rl-talk__confirm" hidden></div>`);
+  const talk = el('div', 'rl-talk', `<button class="rl-talk__hide" aria-label="Blase einklappen">${ic('min', 2.6)}</button><div class="rl-talk__you"><span class="rl-talk__who">Du</span><p></p></div><div class="rl-talk__rem"><span class="rl-talk__who">Rem</span><p></p></div><div class="rl-talk__confirm" hidden></div><button class="rl-talk__chip" aria-label="Blase aufklappen">${ic('chat', 2.2)}<span></span></button>`);
   document.body.appendChild(talk);
-  const tq = { you: $('.rl-talk__you', talk), youP: $('.rl-talk__you p', talk), rem: $('.rl-talk__rem', talk), remP: $('.rl-talk__rem p', talk), conf: $('.rl-talk__confirm', talk) };
+  const tq = { you: $('.rl-talk__you', talk), youP: $('.rl-talk__you p', talk), rem: $('.rl-talk__rem', talk), remP: $('.rl-talk__rem p', talk), conf: $('.rl-talk__confirm', talk), chip: $('.rl-talk__chip span', talk) };
+
+  /* ---------- Verlauf: alles, was ihr euch gesagt habt (auf dem Handy, letzte 200) ---------- */
+  const HIST_KEY = 'rem-history', HIST_MAX = 200;
+  let hist = [];
+  try { const v = JSON.parse(localStorage.getItem(HIST_KEY) || '[]'); if (Array.isArray(v)) hist = v.slice(-HIST_MAX); } catch (e) { /* no storage */ }
+  let histSave = 0;
+  function histKeep() { clearTimeout(histSave); histSave = setTimeout(() => { try { localStorage.setItem(HIST_KEY, JSON.stringify(hist.slice(-HIST_MAX))); } catch (e) { /* full */ } }, 800); if (histSheet.classList.contains('is-on')) renderHist(); }
+  /** His words (final only). */
+  function histYou(text) {
+    if (!text || text === '…') return;
+    const last = hist[hist.length - 1];
+    if (last && last.who === 'you' && last.t === text && Date.now() - last.at < 5000) return;
+    hist.push({ who: 'you', t: text, at: Date.now() }); histKeep();
+  }
+  /** Her words, piece by piece: one entry per answer (turn). */
+  function histRem(text, turn) {
+    if (!text) return;
+    const last = hist[hist.length - 1];
+    if (last && last.who === 'rem' && last.turn === turn) last.t += ' ' + text;
+    else hist.push({ who: 'rem', t: text, turn, at: Date.now() });
+    histKeep();
+  }
+  const histSheet = el('div', 'rl-hist', `<div class="rl-hist__card"><header class="rl-hist__head"><b>Verlauf mit Rem</b><button class="rl-hist__clear">Leeren</button><button class="rl-iconbtn" data-h="close" aria-label="Schließen">${ic('x', 2.2)}</button></header><div class="rl-hist__list"></div></div>`);
+  document.body.appendChild(histSheet);
+  const histList = $('.rl-hist__list', histSheet);
+  const hhmm = (t) => { const d = new Date(t); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  function renderHist() {
+    histList.innerHTML = hist.length
+      ? hist.map((m) => `<div class="rl-hist__m is-${m.who}"><p>${esc(m.t)}</p><time>${hhmm(m.at)}</time></div>`).join('')
+      : '<p class="rl-hist__empty">Noch nichts gesagt. Halt Rem gedrückt und sprich.</p>';
+    histList.scrollTop = histList.scrollHeight;
+  }
+  function openHist() { renderHist(); histSheet.classList.add('is-on'); requestAnimationFrame(() => { histList.scrollTop = histList.scrollHeight; }); }
+  histSheet.addEventListener('click', (e) => {
+    if (e.target === histSheet || e.target.closest('[data-h="close"]')) histSheet.classList.remove('is-on');
+    else if (e.target.closest('.rl-hist__clear')) { hist = []; histKeep(); renderHist(); }
+  });
+
+  /* Blase ein-/ausklappen: eingeklappt bleibt nur ein kleiner Hinweis am Kreis (gemerkt). */
+  const TALK_KEY = 'rem-talk-mini';
+  let talkMini = false;
+  try { talkMini = localStorage.getItem(TALK_KEY) === '1'; } catch (e) { /* no storage */ }
+  function setTalkMini(on) {
+    talkMini = on; talk.classList.toggle('is-mini', on);
+    try { localStorage.setItem(TALK_KEY, on ? '1' : '0'); } catch (e) { /* no storage */ }
+    if (talk.classList.contains('is-on')) placeTalk();
+  }
+  talk.classList.toggle('is-mini', talkMini);
+  talk.addEventListener('click', (e) => {
+    if (e.target.closest('.rl-talk__x')) return;            // the send countdown's own ✕
+    e.stopPropagation();
+    if (e.target.closest('.rl-talk__hide')) setTalkMini(true);
+    else if (e.target.closest('.rl-talk__chip')) setTalkMini(false);
+    else openHist();                                         // the words: the whole conversation
+  });
   let talkHide = 0;
   /** The circle on screen right now (the button, or the bubble while the room is minimized). */
   const shownCircle = () => (bubble.classList.contains('is-on') ? bubble : fab);
@@ -203,7 +264,7 @@
     Object.assign(talk.style, {
       left: right ? 'auto' : r.right + gap + 'px', right: right ? innerWidth - r.left + gap + 'px' : 'auto',
       top: below ? r.top + 'px' : 'auto', bottom: below ? 'auto' : innerHeight - r.bottom + 'px',
-      maxWidth: Math.min(300, (right ? r.left : innerWidth - r.right) - gap - 12) + 'px',
+      maxWidth: Math.min(250, (right ? r.left : innerWidth - r.right) - gap - 12) + 'px',
     });
     talk.classList.toggle('is-right', right);
   }
@@ -213,21 +274,37 @@
    * Outside the room: what he said (live grey → final bright) and what Rem answers.
    * you: a new utterance replaces the old exchange. rem: her words, piece by piece. done: fades 4 s later.
    */
+  /** Answers outside the room have no turn number here: counted per utterance. */
+  let outsideTurn = 0;
+  /** Her whole answer; the bubble shows only its end (it grew over half the screen, 05.12.). */
+  let remFull = '';
+  /** The last ~n characters, cut at a word: "… und dann ist alles fertig." */
+  function tail(t, n) {
+    if (t.length <= n) return t;
+    const cut = t.slice(-n); const sp = cut.indexOf(' ');
+    return '… ' + (sp > 0 && sp < 25 ? cut.slice(sp + 1) : cut);
+  }
   function talkSay({ you, youFinal, rem, done, note } = {}) {
     talkShow();
     if (typeof note === 'string') {
       // A short hint on its own (too short, old Mac, no connection).
       tq.you.hidden = false; tq.you.classList.remove('is-live'); tq.you.classList.add('is-note'); tq.youP.textContent = note;
-      tq.rem.hidden = true; tq.remP.textContent = ''; tq.conf.hidden = true;
+      tq.rem.hidden = true; tq.remP.textContent = ''; remFull = ''; tq.conf.hidden = true;
       talkFade(4000);
       return;
     }
     if (typeof you === 'string') tq.you.classList.remove('is-note');
     if (typeof you === 'string') {
-      tq.you.hidden = false; tq.youP.textContent = you || '…'; tq.you.classList.toggle('is-live', !youFinal);
-      if (!youFinal) { tq.rem.hidden = true; tq.remP.textContent = ''; tq.conf.hidden = true; }
+      tq.you.hidden = false; tq.youP.textContent = tail(you || '…', 60); tq.you.classList.toggle('is-live', !youFinal);
+      if (!youFinal) { tq.rem.hidden = true; tq.remP.textContent = ''; remFull = ''; tq.conf.hidden = true; }
+      else { histYou(you); outsideTurn++; }
+      tq.chip.textContent = youFinal ? you : 'hört zu …';
     }
-    if (typeof rem === 'string' && rem) { tq.rem.hidden = false; tq.remP.textContent = (tq.remP.textContent ? tq.remP.textContent + ' ' : '') + rem; }
+    if (typeof rem === 'string' && rem) {
+      remFull = remFull ? remFull + ' ' + rem : rem;
+      tq.rem.hidden = false; tq.remP.textContent = tail(remFull, 100);
+      histRem(rem, 'o' + outsideTurn); tq.chip.textContent = tail(remFull, 28);
+    }
     if (done) talkFade(4000);
   }
   /** Verbatim words about to go to a terminal: 3 s to stop them with ✕. */
@@ -236,7 +313,9 @@
     tq.conf.hidden = false;
     tq.conf.innerHTML = `<div class="rl-talk__to">${ic('quote', 2.2)} an ${esc(name)}</div><div class="rl-talk__text">${esc(text)}</div><div class="rl-talk__bar"><i style="--t:${secs}s"></i></div><button class="rl-talk__x" aria-label="Nicht senden">${ic('x', 2.4)}</button>`;
     let settled = false;
-    const done = (ok) => { if (settled) return; settled = true; clearTimeout(t); tq.conf.classList.toggle('is-stopped', !ok); onDone(ok); };
+    // The send countdown is never folded away: its ✕ must be reachable.
+    const wasMini = talkMini; if (wasMini) talk.classList.remove('is-mini');
+    const done = (ok) => { if (settled) return; settled = true; clearTimeout(t); tq.conf.classList.toggle('is-stopped', !ok); if (wasMini) talk.classList.toggle('is-mini', talkMini); onDone(ok); };
     const t = setTimeout(() => done(true), secs * 1000);
     $('.rl-talk__x', tq.conf).addEventListener('click', (e) => { e.stopPropagation(); done(false); });
     return () => done(false);
@@ -969,6 +1048,7 @@
   room.addEventListener('click', (e) => {
     const b = e.target.closest('[data-act]'); if (!b) return;
     const a = b.dataset.act;
+    if (a === 'history') { openHist(); return; }
     if (a === 'min') minimize();
     else if (a === 'overview') { showOverview(); }
     else if (a === 'closePanel') closePanel();
@@ -1085,6 +1165,7 @@
     function speakPiece(pc) {
       if (pc.turn !== turnShown) { turnShown = pc.turn; q.say.innerHTML = ''; }
       if (!pc.text) return;
+      if (pc.turn >= 0) histRem(pc.text, pc.turn);
       setState('speak'); fadeYou();
       const ws = pc.text.split(/\s+/).filter(Boolean);
       const total = ws.reduce((a, w) => a + w.length + 1, 0) || 1;
@@ -1125,7 +1206,7 @@
       q.sub.className = 'rl-sub is-you is-on'; q.sub.innerHTML = '<span class="rl-sub__who">Du</span><span class="rl-sub__t"></span>';
       renderWords($('.rl-sub__t', q.sub), words).forEach((s) => s.classList.add('on'));
       q.sub.classList.toggle('is-live', !final);
-      if (final) setState('think');
+      if (final) { setState('think'); histYou(text); }
     }
 
     /* ---- verbatim: show the exact words, 3 s to stop them ---- */
