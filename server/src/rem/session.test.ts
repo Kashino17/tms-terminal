@@ -154,3 +154,16 @@ test('Fehler im Gespräch landet im Server-Protokoll (nicht still verschluckt)',
   assert.ok(lines.some((l) => l.includes('kaputtes JSON vom Modell')), lines.join('\n'));
   assert.ok(lines.some((l) => /turn \d+ start/.test(l)), 'Beginn jeder Runde wird protokolliert');
 });
+
+test('*pause* wird nicht vorgelesen: Untertitel ohne Sternchen, die Stimme bekommt Stille davor', async () => {
+  const calls: Array<{ text: string; leadMs?: number }> = [];
+  const { s, out } = setup([[{ type: 'text', delta: '*pause* Na. *pause* Bei den Terminals ist alles entspannt.' }]], {
+    synth: async (text, opts) => { calls.push({ text, leadMs: (opts as { leadMs?: number }).leadMs }); return { audio: Buffer.from(text), ms: 500, envelope: [0.5] }; },
+  });
+  s.hear('Was läuft?');
+  await done(out);
+  const texts = out.filter((m) => m.type === 'rem:speech').map((m) => (m.payload as { text: string }).text).filter(Boolean);
+  assert.ok(texts.every((t) => !t.includes('*') && !/pause/i.test(t)), texts.join(' | '));
+  assert.equal(calls[0].leadMs ?? 0, 0, 'am Anfang der Antwort keine Pause (sie hat eben erst nachgedacht)');
+  assert.equal(calls[1].leadMs, 600, JSON.stringify(calls));
+});

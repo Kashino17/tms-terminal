@@ -59,3 +59,13 @@ test('remVoicePaths: Rems eigene Stimme liegt neben der Lesemodus-Stimme', async
   const { remVoicePaths } = await import('./engine');
   assert.deepEqual(remVoicePaths('/h'), { ref: '/h/.tms-terminal/rem-voice/ref.wav', refText: '/h/.tms-terminal/rem-voice/ref.txt' });
 });
+
+test('withLeadSilence: Stille vor dem Satz (echte Pause), Länge stimmt', async () => {
+  const { withLeadSilence } = await import('./engine');
+  const pcm = Buffer.alloc(2400 * 2, 0x11);   // 0.1 s at 24 kHz
+  const out = withLeadSilence(pcm, 24000, 500);
+  assert.equal(out.length, pcm.length + 12000 * 2);
+  assert.equal(out.readInt16LE(0), 0);
+  assert.deepEqual(out.subarray(12000 * 2), pcm);
+  assert.equal(withLeadSilence(pcm, 24000, 0), pcm);
+});

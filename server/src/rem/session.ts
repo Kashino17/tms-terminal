@@ -12,7 +12,7 @@ import { LlmOffline, type ChatMsg, type LlmEvent, type ToolCall, type ToolSpec }
 import type { RemMemory } from './memory';
 import { systemPrompt } from './persona';
 import type { RemTerminal, RemTermState, TerminalBoard } from './terminals';
-import { langOf, langRuns, sayNumbers, SentenceStream, speakable } from './text';
+import { langOf, langRuns, sayNumbers, SentenceStream, speakable, splitActions } from './text';
 import { runTool, TOOL_SPECS, type RemCard, type RemPanel, type ToolCtx } from './tools';
 
 export const LOOK_AHEAD = 2;
@@ -39,7 +39,7 @@ export interface RemDeps {
   send(msg: RemOut): void;
   model(): Promise<string | null>;
   llm(req: { model: string; messages: ChatMsg[]; tools: ToolSpec[]; signal: AbortSignal }): AsyncIterable<LlmEvent>;
-  synth(text: string, opts: { ref?: string; refText?: string; lang?: 'german' | 'russian' }): Promise<{ audio: Buffer; ms: number; envelope: number[] }>;
+  synth(text: string, opts: { ref?: string; refText?: string; lang?: 'german' | 'russian'; leadMs?: number }): Promise<{ audio: Buffer; ms: number; envelope: number[] }>;
   voice: { ref: string; refText: string };
   board: TerminalBoard;
   memory: RemMemory;
@@ -57,6 +57,8 @@ interface Turn {
   chain: Promise<void>;
   urls: string[];
   spokeAny: boolean;
+  /** A piece of this turn was queued (pauses count only after the first). */
+  voiced?: boolean;
 }
 
 let turnSeq = 0;
@@ -217,15 +219,21 @@ export class RemSession {
 
   /** Queue one sentence for the voice. */
   private voice(turn: Turn, sentence: string): void {
-    const { speech, urls } = speakable(sentence);
-    turn.urls.push(...urls);
-    // Nothing to say: empty, or only the punctuation left around a removed link.
-    if (!/[\p{L}\p{N}]/u.test(speech)) return;
-    // A Russian word inside a German sentence gets its own piece in the Russian voice.
-    for (const run of langOf(speech) === 'russian' ? [{ text: speech, lang: 'russian' as const }] : langRuns(speech)) this.voicePiece(turn, run.text, run.lang);
+    // Stage directions: "*pause*" becomes silence, "*lacht*" disappears — never read out.
+    for (const part of splitActions(sentence)) {
+      const { speech, urls } = speakable(part.text);
+      turn.urls.push(...urls);
+      // Nothing to say: empty, or only the punctuation left around a removed link.
+      if (!/[\p{L}\p{N}]/u.test(speech)) continue;
+      // A pause only between pieces: at the very start Rem has just been quiet (thinking).
+      let leadMs = turn.voiced ? part.pauseMs : 0;
+      turn.voiced = true;
+      // A Russian word inside a German sentence gets its own piece in the Russian voice.
+      for (const run of langOf(speech) === 'russian' ? [{ text: speech, lang: 'russian' as const }] : langRuns(speech)) { this.voicePiece(turn, run.text, run.lang, leadMs); leadMs = 0; }
+    }
   }
 
-  private voicePiece(turn: Turn, speech: string, lang: 'german' | 'russian'): void {
+  private voicePiece(turn: Turn, speech: string, lang: 'german' | 'russian', leadMs = 0): void {
     turn.chain = turn.chain.then(async () => {
       if (this.turn !== turn) return;
       const seq = turn.seq;
@@ -233,7 +241,7 @@ export class RemSession {
       if (this.turn !== turn) return;
       try {
         // The voice reads digits badly; the subtitle keeps them.
-        const out = await this.deps.synth(lang === 'german' ? sayNumbers(speech) : speech, { ref: this.deps.voice.ref, refText: this.deps.voice.refText, lang });
+        const out = await this.deps.synth(lang === 'german' ? sayNumbers(speech) : speech, { ref: this.deps.voice.ref, refText: this.deps.voice.refText, lang, ...(leadMs ? { leadMs } : {}) });
         if (this.turn !== turn) return;
         if (!turn.spokeAny) { turn.spokeAny = true; this.setState('speak'); }
         this.deps.send({ type: 'rem:speech', payload: { turn: turn.id, seq, text: speech, lang, audio: out.audio.toString('base64'), ms: out.ms, envelope: out.envelope, last: false } });

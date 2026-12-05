@@ -49,7 +49,13 @@ export function remVoicePaths(home = os.homedir()): { ref: string; refText: stri
   return { ref: path.join(dir, 'ref.wav'), refText: path.join(dir, 'ref.txt') };
 }
 
-export interface SynthOptions { ref?: string; refText?: string; lang?: 'german' | 'russian' }
+export interface SynthOptions { ref?: string; refText?: string; lang?: 'german' | 'russian'; /** Silence before the words (a real pause). */ leadMs?: number }
+
+/** 16-bit PCM with `ms` of silence in front — the pause is in the audio, so the lips stay still during it. */
+export function withLeadSilence(pcm: Buffer, rate: number, ms: number): Buffer {
+  const samples = Math.round((rate * Math.max(0, ms)) / 1000);
+  return samples ? Buffer.concat([Buffer.alloc(samples * 2), pcm]) : pcm;
+}
 
 /** One line of the sidecar protocol. Reference and language only when asked for. */
 export function voiceRequest(id: string, text: string, opts: SynthOptions = {}): string {
@@ -172,7 +178,8 @@ export async function synthesize(text: string, opts: SynthOptions = {}): Promise
     proc.stdin!.write(voiceRequest(id, text, opts) + '\n');
   });
   armIdle();
-  return { audio: await encodeMp3(raw.pcm, raw.rate), ms: Math.round(raw.secs * 1000), envelope: lipEnvelope(raw.pcm, raw.rate) };
+  const pcm = withLeadSilence(raw.pcm, raw.rate, opts.leadMs ?? 0);
+  return { audio: await encodeMp3(pcm, raw.rate), ms: Math.round(raw.secs * 1000 + ((pcm.length - raw.pcm.length) / 2 / raw.rate) * 1000), envelope: lipEnvelope(pcm, raw.rate) };
 }
 
 /** Loads the voice model ahead of the first sentence (it takes ~2 s); released again when idle. */

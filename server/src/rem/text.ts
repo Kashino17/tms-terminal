@@ -31,6 +31,39 @@ export function speakable(text: string): { speech: string; urls: string[] } {
   return { speech: s, urls };
 }
 
+/** Stage directions the model may write: *lacht*, (seufzt), [Pause]. */
+const ACTION_RE = /(?<!\*)\*(?![\s*])([^*\n]{1,40}?)(?<![\s*])\*(?!\*)|\(([^()\n]{1,40})\)|\[([^[\]\n]{1,40})\]/g;
+/** In brackets only these count as directions — "(Mac)" stays text. */
+const BRACKET_ACTION_RE = /^(?:(?:kurze|lange|kleine)\s+)?pause$|^(?:lacht|kichert|seufzt|lächelt|grinst|zwinkert|flüstert|schmunzelt|gähnt|summt|räuspert sich|hält inne)\b/i;
+const PAUSE_RE = /pause|hält inne|innehalten/i;
+
+/**
+ * Rem's sentence split at its stage directions. A pause direction becomes real
+ * silence before the next part (pauseMs); every other direction (*lacht*) is
+ * dropped — the voice must never read them out (Fold, 05.12.: "*pause*" was spoken).
+ */
+export function splitActions(sentence: string): Array<{ text: string; pauseMs: number }> {
+  const parts: Array<{ text: string; pauseMs: number }> = [];
+  const tidy = (t: string) => t.replace(/\s+/g, ' ').replace(/\s+([,.;:!?])/g, '$1').trim();
+  let cur = '';
+  let pause = 0;
+  let last = 0;
+  for (const m of sentence.matchAll(ACTION_RE)) {
+    const inner = (m[1] ?? m[2] ?? m[3] ?? '').trim();
+    if (m[1] === undefined && !BRACKET_ACTION_RE.test(inner)) continue;   // ordinary brackets: text
+    cur += sentence.slice(last, m.index) + ' ';
+    last = (m.index ?? 0) + m[0].length;
+    if (!PAUSE_RE.test(inner)) continue;
+    const t = tidy(cur);
+    if (t) { parts.push({ text: t, pauseMs: pause }); pause = 0; }
+    cur = '';
+    pause = Math.max(pause, /lange/i.test(inner) ? 1100 : 600);
+  }
+  const t = tidy(cur + sentence.slice(last));
+  if (t) parts.push({ text: t, pauseMs: pause });
+  return parts;
+}
+
 /** Cyrillic for most of the letters → spoken in Russian. */
 export function langOf(sentence: string): 'german' | 'russian' {
   const letters = sentence.match(/\p{L}/gu) ?? [];

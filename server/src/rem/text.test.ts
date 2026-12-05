@@ -82,3 +82,21 @@ test('SentenceStream eagerFirst: das erste Stück endet schon am ersten Komma (R
   const plain = new SentenceStream();
   assert.deepEqual(plain.push('Pinterest Scraper ist fertig, '), [], 'ohne eagerFirst wie bisher');
 });
+
+// Fold 05.12.: das Modell schrieb „*pause*“ — die Stimme las es vor, statt Pause zu machen.
+test('splitActions: *pause* wird eine echte Pause, nicht gesprochen', async () => {
+  const { splitActions } = await import('./text');
+  assert.deepEqual(splitActions('*pause* Bei den Terminals ist alles entspannt.'), [{ text: 'Bei den Terminals ist alles entspannt.', pauseMs: 600 }]);
+  assert.deepEqual(splitActions('Erst das. *Pause* Dann das.'), [{ text: 'Erst das.', pauseMs: 0 }, { text: 'Dann das.', pauseMs: 600 }]);
+  assert.deepEqual(splitActions('Hm (kurze Pause) ja.'), [{ text: 'Hm', pauseMs: 0 }, { text: 'ja.', pauseMs: 600 }]);
+  assert.deepEqual(splitActions('Na gut. *lange Pause* Weiter.'), [{ text: 'Na gut.', pauseMs: 0 }, { text: 'Weiter.', pauseMs: 1100 }]);
+});
+
+test('splitActions: andere Regieanweisungen verschwinden, Fettes bleibt Text', async () => {
+  const { splitActions } = await import('./text');
+  assert.deepEqual(splitActions('Na gut *lacht* dann los.'), [{ text: 'Na gut dann los.', pauseMs: 0 }]);
+  assert.deepEqual(splitActions('[kichert] Erwischt.'), [{ text: 'Erwischt.', pauseMs: 0 }]);
+  assert.deepEqual(splitActions('Das ist **wichtig** hier.'), [{ text: 'Das ist **wichtig** hier.', pauseMs: 0 }]);
+  assert.deepEqual(splitActions('Rechne 2 * 3 * 4.'), [{ text: 'Rechne 2 * 3 * 4.', pauseMs: 0 }], 'Malzeichen sind keine Anweisung');
+  assert.deepEqual(splitActions('*pause*'), [], 'nur eine Pause: nichts zu sagen (die Pause gilt dem nächsten Stück)');
+});
