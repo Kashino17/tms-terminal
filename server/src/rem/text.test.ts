@@ -94,8 +94,8 @@ test('splitActions: *pause* wird eine echte Pause, nicht gesprochen', async () =
 
 test('splitActions: Regieanweisungen werden zum Laut oder verschwinden, Fettes bleibt Text', async () => {
   const { splitActions, SentenceStream } = await import('./text');
-  assert.deepEqual(splitActions('Na gut *lacht* dann los.'), [{ text: 'Na gut', pauseMs: 0 }, { text: 'Haha…', pauseMs: 0, sound: true }, { text: 'dann los.', pauseMs: 250 }]);
-  assert.deepEqual(splitActions('[kichert] Erwischt.'), [{ text: 'Hihi…', pauseMs: 0, sound: true }, { text: 'Erwischt.', pauseMs: 250 }]);
+  assert.deepEqual(splitActions('Na gut *lacht* dann los.'), [{ text: 'Na gut', pauseMs: 0 }, { text: 'Haha…', pauseMs: 0, sound: true, kind: 'laugh' }, { text: 'dann los.', pauseMs: 250 }]);
+  assert.deepEqual(splitActions('[kichert] Erwischt.'), [{ text: 'Hihi…', pauseMs: 0, sound: true, kind: 'giggle' }, { text: 'Erwischt.', pauseMs: 250 }]);
   assert.deepEqual(splitActions('Na gut *zwinkert* dann los.'), [{ text: 'Na gut dann los.', pauseMs: 0 }]);
   const ss = new SentenceStream();
   assert.deepEqual(ss.push('Nimm 2 * drei. Dann weiter. '), ['Nimm 2 * drei.', 'Dann weiter.'], 'Malzeichen blockiert keinen Satzschnitt');
@@ -123,7 +123,7 @@ test('claimsMachine: Rem über sich als Maschine (Feld-Log 05.12.) — Arbeit ü
     assert.equal(claimsMachine(s), false, s);
 });
 
-import { forwardIntent, echoOfRecent, wantsVerbatim, verbatimMessage, dictatedMessage, overlapKind } from './text';
+import { forwardIntent, echoOfRecent, wantsVerbatim, verbatimMessage, dictatedMessage, overlapKind, soundKind, splitActions } from './text';
 const T = ['Truscon', 'Improve LP', 'Rems room'];
 const res = (n: string) => T.find((t) => t.toLowerCase().replace(/\s/g, '') === n.toLowerCase().replace(/[^a-z]/g, '')) ?? null;
 
@@ -192,8 +192,8 @@ test('claimsShow: angekündigtes Zeigen erkennen, Angebote nicht', async () => {
 test('Regieanweisungen: Laute statt Vorlesen, auch lange; nie mitten in *…* geschnitten', async () => {
   const { splitActions, SentenceStream, soundOf } = await import('./text');
   assert.deepEqual(splitActions('Gut. *ein leises Keuchen, das sich in ein Zittern verwandelt* Also… ich…'),
-    [{ text: 'Gut.', pauseMs: 0 }, { text: 'Hah…', pauseMs: 0, sound: true }, { text: 'Also… ich…', pauseMs: 250 }]);
-  assert.deepEqual(splitActions('*stöhnt* Genau da.'), [{ text: 'Mmmh… ahh…', pauseMs: 0, sound: true }, { text: 'Genau da.', pauseMs: 250 }]);
+    [{ text: 'Gut.', pauseMs: 0 }, { text: 'Hah…', pauseMs: 0, sound: true, kind: 'pant' }, { text: 'Also… ich…', pauseMs: 250 }]);
+  assert.deepEqual(splitActions('*stöhnt* Genau da.'), [{ text: 'Mmmh… ahh…', pauseMs: 0, sound: true, kind: 'moan' }, { text: 'Genau da.', pauseMs: 250 }]);
   assert.deepEqual(splitActions('Mhm *lächelt* okay.'), [{ text: 'Mhm okay.', pauseMs: 0 }], 'ohne Laut: gestrichen');
   assert.deepEqual(splitActions('Warte *pause* so.'), [{ text: 'Warte', pauseMs: 0 }, { text: 'so.', pauseMs: 600 }]);
   assert.equal(soundOf('seufzt leise'), 'Hach…');
@@ -223,4 +223,25 @@ test('overlapKind: Bestätigung, Lachen, Stopp, echtes Reinreden, unklar', () =>
   for (const t of ['warte mal', 'Stopp!', 'Moment', 'nein nein']) assert.equal(overlapKind(t), 'stop', t);
   for (const t of ['Ja, genau, aber mach das anders', 'Was meinst du damit?']) assert.equal(overlapKind(t), 'talk', t);
   for (const t of ['Pinterest', '']) assert.equal(overlapKind(t), 'unsure', t);
+});
+
+// 06.12.: "Haha…" read out is no laugh. A direction names a real sound from her clip library.
+test('soundKind: Regieanweisung → Clip-Art', () => {
+  assert.equal(soundKind('lacht'), 'laugh');
+  assert.equal(soundKind('lacht leise'), 'giggle');
+  assert.equal(soundKind('kichert'), 'giggle');
+  assert.equal(soundKind('stöhnt'), 'moan');
+  assert.equal(soundKind('stöhnt leise'), 'moan_soft');
+  assert.equal(soundKind('stöhnt heftig'), 'moan_intense');
+  assert.equal(soundKind('stöhnt laut auf'), 'moan_intense');
+  assert.equal(soundKind('seufzt'), 'sigh');
+  assert.equal(soundKind('keucht'), 'pant');
+  assert.equal(soundKind('schnappt nach Luft'), 'gasp');
+  assert.equal(soundKind('summt'), 'hum');
+  assert.equal(soundKind('lächelt'), null);
+});
+
+test('splitActions: ein Laut trägt seine Clip-Art', () => {
+  const parts = splitActions('Echt jetzt? *lacht* Du bist verrückt.');
+  assert.deepEqual(parts.map((p) => p.kind ?? null), [null, 'laugh', null]);
 });

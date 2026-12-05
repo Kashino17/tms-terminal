@@ -2,6 +2,7 @@
  * Text helpers for Rem Live: what may be spoken, in which language, and the
  * exact words that go to a terminal.
  */
+import type { ClipKind } from './clips';
 import { ABBREVIATIONS, cutLong, MAX_SENTENCE } from '../voice/sentences';
 
 const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>()\]]+/gi;
@@ -62,13 +63,30 @@ export function soundOf(direction: string): string | null {
 }
 
 /**
+ * The clip in her library for a stage direction (06.12.: "Haha…" read out is no laugh).
+ * Null: no clip kind (the spoken sound of soundOf, or nothing, stays).
+ */
+export function soundKind(direction: string): ClipKind | null {
+  const soft = /leise|sanft|zart|kaum|sachte|flüster/i.test(direction);
+  const hard = /heftig|laut|intensiv|stark|lustvoll|hemmungslos|tief/i.test(direction);
+  if (/stöhn/i.test(direction)) return soft ? 'moan_soft' : hard ? 'moan_intense' : 'moan';
+  if (/schnappt nach luft|nach luft schnapp|erschrickt|keucht auf/i.test(direction)) return 'gasp';
+  if (/keuch|hechel/i.test(direction)) return 'pant';
+  if (/seufz/i.test(direction)) return 'sigh';
+  if (/kicher|gluckst/i.test(direction)) return 'giggle';
+  if (/lach/i.test(direction) && !/lächel/i.test(direction)) return soft ? 'giggle' : 'laugh';
+  if (/summt|brumm/i.test(direction)) return 'hum';
+  return null;
+}
+
+/**
  * Rem's sentence split at its stage directions. A pause direction becomes real
  * silence before the next part (pauseMs); a direction with a sound (*stöhnt leise*)
  * becomes that sound in her voice (soundOf); anything else (*lächelt*) is dropped —
  * the voice must never read a direction out (Fold, 05.12.: "*pause*" was spoken).
  */
-export function splitActions(sentence: string): Array<{ text: string; pauseMs: number; sound?: boolean }> {
-  const parts: Array<{ text: string; pauseMs: number; sound?: boolean }> = [];
+export function splitActions(sentence: string): Array<{ text: string; pauseMs: number; sound?: boolean; kind?: ClipKind }> {
+  const parts: Array<{ text: string; pauseMs: number; sound?: boolean; kind?: ClipKind }> = [];
   const tidy = (t: string) => t.replace(/\s+/g, ' ').replace(/\s+([,.;:!?])/g, '$1').trim();
   let cur = '';
   let pause = 0;
@@ -83,7 +101,7 @@ export function splitActions(sentence: string): Array<{ text: string; pauseMs: n
     const t = tidy(cur);
     if (t) { parts.push({ text: t, pauseMs: pause }); pause = 0; }
     cur = '';
-    if (sound) { parts.push({ text: sound, pauseMs: pause, sound: true }); pause = 250; continue; }
+    if (sound) { const kind = soundKind(inner); parts.push({ text: sound, pauseMs: pause, sound: true, ...(kind ? { kind } : {}) }); pause = 250; continue; }
     pause = Math.max(pause, /lange/i.test(inner) ? 1100 : 600);
   }
   const t = tidy(cur + sentence.slice(last));

@@ -606,3 +606,29 @@ test('backchannel: spielt die gewählte Art, höchstens alle 5 s, nie bei Arbeit
   await s2.s.backchannel('und da stand dann dieser Typ', () => true);
   assert.equal(s2.out.filter((m) => m.type === 'rem:clip').length, 0);
 });
+
+test('Laut in ihrer Antwort: *lacht* spielt einen echten Lach-Clip statt „Haha…“ zu sprechen', async () => {
+  const synthed: string[] = [];
+  const { s, out } = setup([[{ type: 'text', delta: 'Echt jetzt? *lacht* Du bist verrückt.' }]], {
+    clips: clipLib() as never,
+    synth: async (text) => { synthed.push(text); return { audio: Buffer.from(text), ms: 500, envelope: [0.5] }; },
+  });
+  s.open(); s.hear('ich hab den Kühlschrank angeschrien');
+  await done(out);
+  const texts = out.filter((m) => m.type === 'rem:speech').map((m) => (m.payload as { text: string; audio: string }));
+  const laugh = texts.find((p) => p.text === 'Hihi.');
+  assert.ok(laugh, JSON.stringify(texts.map((t) => t.text)));
+  assert.equal(Buffer.from(laugh.audio, 'base64').toString(), 'wav-la');
+  assert.ok(!synthed.some((t) => /haha/i.test(t)), synthed.join(' | '));
+});
+
+test('Laut ohne passenden Clip: wie bisher als gesprochener Laut', async () => {
+  const synthed: string[] = [];
+  const { s, out } = setup([[{ type: 'text', delta: 'Na gut. *seufzt* Dann eben morgen.' }]], {
+    clips: clipLib() as never,
+    synth: async (text) => { synthed.push(text); return { audio: Buffer.from(text), ms: 500, envelope: [0.5] }; },
+  });
+  s.open(); s.hear('heute nicht mehr');
+  await done(out);
+  assert.ok(synthed.some((t) => /ha+ch/i.test(t)), synthed.join(' | '));
+});

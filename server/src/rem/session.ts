@@ -675,6 +675,8 @@ export class RemSession {
     this.said.push({ at: this.nowMs(), text: sentence });
     // Stage directions: "*pause*" becomes silence, "*lacht*" disappears — never read out.
     for (const part of splitActions(sentence)) {
+      // A real sound from her library (*lacht*, *stöhnt leise*) instead of a spoken "Haha…".
+      if (part.kind && this.deps.clips?.has(part.kind)) { this.voiceClip(turn, part.kind); turn.voiced = true; continue; }
       const { speech, urls } = speakable(part.text);
       turn.urls.push(...urls);
       // Nothing to say: empty, or only the punctuation left around a removed link.
@@ -685,6 +687,24 @@ export class RemSession {
       // A Russian word inside a German sentence gets its own piece in the Russian voice.
       for (const run of langOf(speech) === 'russian' ? [{ text: speech, lang: 'russian' as const }] : langRuns(speech)) { this.voicePiece(turn, run.text, run.lang, leadMs); leadMs = 0; }
     }
+  }
+
+  /** A clip as a piece of her answer: in order with the spoken pieces, no voice rendering. */
+  private voiceClip(turn: Turn, kind: ClipKind): void {
+    turn.chain = turn.chain.then(async () => {
+      if (this.turn !== turn) return;
+      const seq = turn.seq;
+      while (this.turn === turn && seq > this.played_ + LOOK_AHEAD) await new Promise<void>((r) => { this.wake = r; });
+      if (this.turn !== turn) return;
+      const c = this.deps.clips?.pick(kind);
+      const audio = c ? this.deps.clips?.audio(c.id) : null;
+      if (!c || !audio) return;
+      if (!turn.spokeAny) { turn.spokeAny = true; this.setState('speak'); }
+      (turn.texts ??= [])[seq] = c.text;
+      this.deps.send({ type: 'rem:speech', payload: { turn: turn.id, seq, text: c.text, lang: 'german', audio: audio.toString('base64'), ms: c.ms, envelope: [], last: false } });
+      turn.seq++;
+      this.log(`[rem] turn ${turn.id} sound ${kind} (clip)`);
+    });
   }
 
   private voicePiece(turn: Turn, speech: string, lang: 'german' | 'russian', leadMs = 0): void {
