@@ -365,12 +365,13 @@ test('Sie ist schon still, wenn sein Satz endet: kein Unterbrechen, nur seine Wo
   let said: string | null = 'Game Build ist fertig.';
   let interrupts = 0;
   // One word of live text while she still speaks: no interruption yet.
-  const { l, heard, stream } = setup({ speaking: () => said, interrupt: () => { interrupts++; }, gate: armedGate(), transcribe: async (x) => (x.some((v) => v >= 0.5) ? 'Stopp.' : '') });
+  // (Not a stop word: "Stopp" now stops her at once — 06.12.)
+  const { l, heard, stream } = setup({ speaking: () => said, interrupt: () => { interrupts++; }, gate: armedGate(), transcribe: async (x) => (x.some((v) => v >= 0.5) ? 'Pinterest.' : '') });
   l.handle({ type: 'dictation:start', payload: { id: 'rem-q', format: 'adts', mode: 'free' } });
   await stream('rem-q', frames([5, 10], [90, 20], [5, 10]));
   said = null;                                        // her piece is over before his turn ends
   await stream('rem-q', frames([5, 30]));
-  assert.deepEqual(heard, ['Stopp.']);
+  assert.deepEqual(heard, ['Pinterest.']);
   assert.equal(interrupts, 0, 'nichts mehr zu unterbrechen');
 });
 
@@ -441,4 +442,70 @@ test('Stimme: Echo-Tor scharf, aber nicht seine Stimme über ihrer → sie redet
   await stream('rem-v5', frames([5, 10], [90, 40], [5, 30]));
   assert.equal(interrupts, 0, 'unsicher (0,38): unterbricht nicht');
   assert.equal(heard.length, 1, 'wird aber beantwortet');
+});
+
+
+// 06.12.: talked over, she just went silent — also on "mhm". Now: quieter at once, then the words decide.
+function overlap(text: string, extra: Partial<ListenerDeps> = {}) {
+  const ducks: boolean[] = [], whys: Array<string | undefined> = [], reacts: string[] = [];
+  const h = setup({
+    speaking: () => 'Game Build ist fertig. Soll ich die Tests starten?', gate: armedGate(),
+    transcribe: async (x) => (x.some((v) => v >= 0.5) ? text : ''),
+    duck: (on) => { ducks.push(on); }, interrupt: (why) => { whys.push(why); }, react: (k) => { reacts.push(k); },
+    ...extra,
+  });
+  return { ...h, ducks, whys, reacts };
+}
+
+test('Reinreden: „Mhm, ja.“ über ihrer Stimme → leiser, dann wieder laut; sie redet weiter, nichts wird beantwortet', async () => {
+  const { l, heard, logs, stream, ducks, whys } = overlap('Mhm, ja.');
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-o1', format: 'adts', mode: 'free' } });
+  await stream('rem-o1', frames([5, 10], [90, 20], [5, 30]));
+  assert.deepEqual(ducks, [true, false]);
+  assert.deepEqual(whys, []);
+  assert.deepEqual(heard, []);
+  assert.ok(logs.some((m) => /backchannel/.test(m)), logs.join('\n'));
+});
+
+test('Reinreden: „Warte mal.“ → sie hört sofort auf (stop)', async () => {
+  const { l, stream, ducks, whys } = overlap('Warte mal.');
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-o2', format: 'adts', mode: 'free' } });
+  await stream('rem-o2', frames([5, 10], [90, 20], [5, 30]));
+  assert.equal(ducks[0], true);
+  assert.deepEqual(whys, ['stop']);
+});
+
+test('Reinreden: „Ja genau, aber mach das anders.“ mit seiner Stimme → echte Unterbrechung (talk), wird beantwortet', async () => {
+  const { l, heard, stream, whys } = overlap('Ja genau, aber mach das anders.', { voice: voiceFake(0.7) });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-o3', format: 'adts', mode: 'free' } });
+  await stream('rem-o3', frames([5, 10], [90, 40], [5, 30]));
+  assert.deepEqual(whys, ['talk']);
+  assert.equal(heard.length, 1);
+});
+
+test('Reinreden: fremde Stimme über ihrer → kurz leiser, dann wieder laut, kein Stopp', async () => {
+  const { l, stream, ducks, whys } = overlap('Ja genau, aber mach das anders.', { voice: voiceFake(0.05) });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-o4', format: 'adts', mode: 'free' } });
+  await stream('rem-o4', frames([5, 10], [90, 40], [5, 30]));
+  assert.deepEqual(ducks, [true, false]);
+  assert.deepEqual(whys, []);
+});
+
+test('Reinreden: ihr eigenes Echo → wieder laut, kein Stopp', async () => {
+  const ducks: boolean[] = []; let interrupts = 0;
+  const { l, stream } = setup({ speaking: () => HER, gate: armedGate(), duck: (on) => { ducks.push(on); }, interrupt: () => { interrupts++; } });
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-o5', format: 'adts', mode: 'free' } });
+  await stream('rem-o5', frames([5, 10], [90, 30], [5, 30]));
+  assert.equal(interrupts, 0);
+  assert.deepEqual(ducks, [true, false]);
+});
+
+test('Reinreden: er lacht („Haha.“) → sie lacht kurz mit und redet weiter', async () => {
+  const { l, stream, ducks, whys, reacts, heard } = overlap('Haha.');
+  l.handle({ type: 'dictation:start', payload: { id: 'rem-o6', format: 'adts', mode: 'free' } });
+  await stream('rem-o6', frames([5, 10], [90, 20], [5, 30]));
+  assert.deepEqual(reacts, ['laugh']);
+  assert.deepEqual(whys, []);
+  assert.deepEqual(ducks, [true, false]);
+  assert.deepEqual(heard, []);
 });

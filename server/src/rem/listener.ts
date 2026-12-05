@@ -13,7 +13,7 @@
 import type { PcmStream } from '../audio/adts-pcm';
 import { createTurns, type TurnEvent } from './turns';
 import { EchoGate } from './echo';
-import { echoOf } from './text';
+import { echoOf, overlapKind } from './text';
 
 import { type VoiceId, NOT_HIM, HIM, LEARN, MIN_VOICE_SECS } from './voiceid';
 export interface ListenerDeps {
@@ -32,8 +32,12 @@ export interface ListenerDeps {
   speaking?(): string | null;
   /** Her words of the last ~2.5 s, also after she went quiet: audio is rated late, her echo may still come. */
   recent?(): string | null;
-  /** He talks over her (hands-free, echo gate armed, his own words): stop her. */
-  interrupt?(): void;
+  /** He talks over her with real words ('talk') or a stop word ('stop'): she stops and reacts. */
+  interrupt?(why?: 'stop' | 'talk'): void;
+  /** Someone speaks over her: her voice goes quieter at once (on) — back to full when it was nothing (off). */
+  duck?(on: boolean): void;
+  /** He laughed over her words: she laughs along briefly and goes on. */
+  react?(kind: 'laugh'): void;
   /** His voice: how much an utterance sounds like him (null: unknown). Hands-free only. */
   voice?: VoiceId | null;
   /** Measures her echo per answer; interrupting only once it is armed (spec). */
@@ -89,6 +93,10 @@ interface Utt {
   echoRef?: string;
   /** He interrupted her with this utterance. */
   cut?: boolean;
+  /** Her voice was made quieter for it (released when it turns out to be nothing). */
+  ducked?: boolean;
+  /** She already laughed along with it. */
+  laughed?: boolean;
 }
 
 interface Rec {
@@ -337,6 +345,8 @@ export class RemListener {
         ...(said !== null ? { over: said } : {}), ...(probe ? { probe } : {}), ...(recent ? { echoRef: recent } : {}),
       };
       if (probe) return;
+      // Over her voice: quieter at once, like a person who hears someone start — the words decide next.
+      if (said !== null && this.deps.duck) { r.utt.ducked = true; this.deps.duck(true); this.deps.log(`[rem] duck for utterance ${r.utt.n}`); }
       this.out('rem:speech_started', { utt: r.utt.n });
       return;
     }
@@ -354,6 +364,7 @@ export class RemListener {
     const speech = this.speechSecs(r, u.from, end);
     const why = speech < MIN_SPEECH_SECS ? 'too short' : !/\p{L}/u.test(text) ? 'no words' : JUNK_RE.test(text) ? 'noise text' : '';
     if (why) {
+      this.release(u);
       this.deps.log(`[rem] dropped utterance ${u.n} (${why}, speech ${speech.toFixed(1)}s, end by ${ev.by})`);
       this.out('rem:partial', { utt: u.n, text: '', final: true });
       return;
@@ -362,6 +373,7 @@ export class RemListener {
     const voice = r.mode === 'free' ? await this.voiceScore(r, s, u.from, end) : null;
     if (r.cancelled) return;
     if (voice !== null && voice < NOT_HIM) {
+      this.release(u);
       this.deps.log(`[rem] utterance ${u.n}: not his voice (${voice.toFixed(2)}, ${text.length} chars) — dropped`);
       this.out('rem:partial', { utt: u.n, text: '', final: true });
       return;
@@ -374,8 +386,20 @@ export class RemListener {
       return;
     }
     if (voice !== null && voice >= LEARN) this.deps.voice?.learn(this.speechOnly(r, s, u.from, end));
-    // Already quiet: nothing to cut off — just his turn.
-    if (u.over !== undefined && !u.cut && this.herVoice() !== null && (voice === null || voice >= HIM)) this.cutHer(u, text);
+    if (u.over !== undefined && !u.cut && this.herVoice() !== null) {
+      const kind = overlapKind(text);
+      // "Mhm", "ja", a laugh while she still talks: listening along, not a turn — she goes on.
+      if (kind === 'ack' || kind === 'laugh') {
+        this.release(u);
+        if (kind === 'laugh' && !u.laughed) { u.laughed = true; this.deps.react?.('laugh'); }
+        this.deps.log(`[rem] utterance ${u.n}: backchannel over her voice (${kind}) — she goes on`);
+        this.out('rem:partial', { utt: u.n, text: '', final: true });
+        return;
+      }
+      if (voice === null || voice >= HIM) this.cutHer(u, text, kind === 'stop' ? 'stop' : 'talk');
+    }
+    // Already quiet (or not clearly him): nothing to cut off — just his turn.
+    this.release(u);
     r.text = text;
     this.out('rem:partial', { utt: u.n, text, final: true });
     this.deps.log(`[rem] heard ${text.length} chars (speech ${speech.toFixed(1)}s, end by ${ev.by}, partials ${u.partials}, final +${this.deps.now() - t0}ms${voice !== null ? `, voice ${voice.toFixed(2)}` : ''})`);
@@ -414,9 +438,18 @@ export class RemListener {
       this.out('rem:speech_started', { utt: u.n });
     }
     if (u.over !== undefined && !u.cut && text) {
-      // Two of his own words while she still talks: she stops. Quiet already: just his turn.
-      if (this.herVoice() === null) delete u.over;
-      else if (twoWords && (voice === null || voice >= HIM)) this.cutHer(u, text);
+      // Quiet already: just his turn. Otherwise the words decide (06.12.: "mhm" stopped her dead).
+      if (this.herVoice() === null) { delete u.over; this.release(u); }
+      else if (voice !== null && voice < NOT_HIM) this.release(u);
+      else {
+        const kind = overlapKind(text);
+        if (kind === 'stop') this.cutHer(u, text, 'stop');
+        else if (kind === 'talk' && twoWords && (voice === null || voice >= HIM)) this.cutHer(u, text, 'talk');
+        else if (kind === 'ack' || kind === 'laugh') {
+          this.release(u);
+          if (kind === 'laugh' && !u.laughed) { u.laughed = true; this.deps.react?.('laugh'); }
+        }
+      }
     }
     u.partials++;
     r.turns.setText(text);
@@ -436,16 +469,25 @@ export class RemListener {
   /** Her own voice came back through the microphone: not his utterance. */
   private dropEcho(r: Rec, u: Utt, at: string): void {
     if (r.utt === u) { r.utt = null; r.turns.reset(); }
+    this.release(u);
     this.gate.echo();
     this.deps.log(`[rem] echo dropped utterance ${u.n} (${at})`);
     if (!u.probe) this.out('rem:partial', { utt: u.n, text: '', final: true });
   }
 
-  private cutHer(u: Utt, text: string): void {
+  private cutHer(u: Utt, text: string, why: 'stop' | 'talk' = 'talk'): void {
     u.cut = true;
+    u.ducked = false;   // she stops: nothing to turn back up
     this.gate.skip();
-    this.deps.log(`[rem] interrupted by utterance ${u.n} (${text.split(/\s+/).length} words)`);
-    this.deps.interrupt?.();
+    this.deps.log(`[rem] interrupted by utterance ${u.n} (${why}, ${text.split(/\s+/).length} words)`);
+    this.deps.interrupt?.(why);
+  }
+
+  /** Her voice back to full: it was nothing for her to stop for. */
+  private release(u: Utt): void {
+    if (!u.ducked) return;
+    u.ducked = false;
+    this.deps.duck?.(false);
   }
 
   /** Middle of the last silence of ≥ 350 ms that speech follows, between two sample positions. */
