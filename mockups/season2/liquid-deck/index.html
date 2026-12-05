@@ -574,6 +574,27 @@
   .rec-btn:active { transform: scale(.92); }
   #dock[data-page="rec"] { border-color: rgba(var(--accent-rgb),.5); }
   #dock .dock-page--rec.is-transcribing .rec-wave span { animation: none; height: 5px; opacity: .35; }
+  /* Wie Claude: die Leiste wächst nach oben, die Worte stehen über den Knöpfen. */
+  .dock-page--rec { flex-direction: column; align-items: stretch; }
+  .rec-row { display: flex; align-items: center; gap: 5px; width: 100%; }
+  .rec-live { padding: 8px 12px 6px; max-height: calc(5 * 21px + 14px); overflow-y: auto; font: 15px/21px var(--font-ui);
+    color: var(--text); text-align: left; overscroll-behavior: contain; touch-action: pan-y; }
+  .rec-live[hidden] { display: none; }
+  .rec-live .w-new { animation: rec-word-in 420ms ease-out both; }
+  @keyframes rec-word-in { from { opacity: .15; } to { opacity: 1; } }
+  #dock .dock-page--rec.is-transcribing .rec-live { opacity: .6; }
+  #dock[data-page="rec"].has-live { border-radius: 24px; }
+  /* Kein Timer wie bei Claude — die laufende Wellenform zeigt, dass aufgenommen wird. */
+  .rec-timer { display: none; }
+  .rec-btn--confirm { color: var(--text); background: rgba(var(--overlay-rgb),.1); }
+  .rec-btn--send { color: var(--bg, #111); background: var(--text); }
+  .rec-btn--send .ic, .rec-btn--confirm .ic { width: 18px; height: 18px; }
+  .rec-btn--confirm .ic { width: 15px; height: 15px; fill: currentColor; }
+  /* Echte Pegel: die Spur läuft von rechts nach links, Stille als Punkte. */
+  .rec-wave.is-live { justify-content: flex-end; gap: 2px; }
+  #dock[data-page="rec"] .rec-wave.is-live span { animation: none; transform: none; width: 3px; height: var(--h, 3px); opacity: .9; background: var(--text);
+    transition: height 90ms linear; }
+  #dock[data-page="rec"] .rec-wave.is-live span.is-quiet { opacity: .4; }
   #dock::before { content: ''; position: absolute; left: 14%; right: 14%; top: 0; height: 1px; background: linear-gradient(90deg, transparent, rgba(var(--sheen-rgb),var(--sheen-a)), transparent); }
   .dock-btn { position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; width: 58px; padding: 7px 2px 6px; border-radius: var(--radius-pill); color: var(--text-dim); transition: color 250ms var(--spring), background 250ms var(--spring); }
   .dock-btn svg { width: var(--icon-md); height: var(--icon-md); }
@@ -2536,11 +2557,16 @@
     <button class="mic-btn glass" id="managerMicBtn" aria-label="Sprachnachricht aufnehmen"></button>
   </div>
 
+  <!-- Diktat wie bei Claude: oben laufen die Worte live mit, darunter ✕ · Wellenform · ■ · ↑. -->
   <div class="dock-page dock-page--rec" id="dockRec">
-    <button class="rec-btn rec-btn--cancel" id="recCancelBtn" aria-label="Diktat abbrechen"></button>
-    <div class="rec-wave" id="recWave" aria-hidden="true"></div>
-    <span class="rec-timer" id="recTimer">0:00</span>
-    <button class="rec-btn rec-btn--confirm" id="recConfirmBtn" aria-label="Diktat übernehmen"></button>
+    <div class="rec-live" id="recLive" hidden></div>
+    <div class="rec-row">
+      <button class="rec-btn rec-btn--cancel" id="recCancelBtn" aria-label="Diktat abbrechen"></button>
+      <div class="rec-wave" id="recWave" aria-hidden="true"></div>
+      <span class="rec-timer" id="recTimer">0:00</span>
+      <button class="rec-btn rec-btn--confirm" id="recConfirmBtn" aria-label="Stopp – Text ins Feld"></button>
+      <button class="rec-btn rec-btn--send" id="recSendBtn" aria-label="Stopp und senden"></button>
+    </div>
   </div>
 
   <span class="dock-switch-hint" id="dockSwitchHint" aria-hidden="true"></span>
@@ -2970,6 +2996,7 @@
     browser: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M7 6.5h.01M10 6.5h.01"/>',
     bolt: '<path d="M13 2 4 14h6l-1 8 9-12h-6Z"/>',
     stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+    arrowUp: '<path d="M12 19V5M6 11l6-6 6 6"/>',
     x: '<path d="M6 6l12 12M18 6 6 18"/>',
     check: '<path d="M5 12l4 4L19 7"/>',
     backspace: '<path d="M9 6h11a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-6-6a1 1 0 0 1 0-1.4Z"/><path d="m17 10-4 4M13 10l4 4"/>',
@@ -10587,7 +10614,8 @@
   document.getElementById('managerAttachBtn').innerHTML = icon('camera', 19);
   document.getElementById('managerMicBtn').innerHTML = icon('mic');
   document.getElementById('recCancelBtn').innerHTML = icon('x');
-  document.getElementById('recConfirmBtn').innerHTML = icon('check');
+  document.getElementById('recConfirmBtn').innerHTML = icon('stop');
+  document.getElementById('recSendBtn').innerHTML = icon('arrowUp');
   document.getElementById('recWave').innerHTML =
     Array.from({ length: 22 }, (_, i) =>
       `<span style="--h:${8 + ((i * 7) % 16)}px;animation-delay:${(i % 7) * 70}ms"></span>`).join('');
@@ -10918,14 +10946,52 @@
   document.addEventListener('pointercancel', endDockSwipe);
 
   // ── Diktat: die Leiste wird zur Aufnahme.
-  let recStart = 0, recTick = null, recTarget = 'term';
+  let recStart = 0, recTick = null, recTarget = 'term', recSendAfter = false;
+  // Live-Worte und echte Pegel (die App liefert beides, das Mockup nicht).
+  const recLive = document.getElementById('recLive'), recWave = document.getElementById('recWave');
+  const REC_BARS = 64;
+  let recLevels = [], recShown = '';
+  function recLiveReset() {
+    recShown = ''; recLive.textContent = ''; recLive.hidden = true; dockEl.classList.remove('has-live');
+    recLevels = []; recWave.classList.remove('is-live');
+  }
+  /** Was bisher gesagt wurde: neue Worte blenden weich ein, das Feld bleibt unten. */
+  function dockRecordingPartial(text) {
+    if (!state.dockRecording || typeof text !== 'string' || text === recShown) return;
+    const prev = recShown.split(/\s+/).filter(Boolean), next = text.split(/\s+/).filter(Boolean);
+    let same = 0;
+    while (same < prev.length && same < next.length && prev[same] === next[same]) same++;
+    recShown = text;
+    recLive.hidden = false; dockEl.classList.add('has-live');
+    recLive.innerHTML = next.map((w, i) => `<span${i >= same ? ' class="w-new"' : ''}>${escapeHtml(w)}</span>`).join(' ');
+    recLive.scrollTop = recLive.scrollHeight;
+  }
+  /** Ein Pegel (0..1), etwa 12× pro Sekunde: die Spur rückt eins nach links. */
+  function dockRecordingLevel(v) {
+    if (!state.dockRecording) return;
+    if (!recWave.classList.contains('is-live')) {
+      recWave.classList.add('is-live');
+      recWave.innerHTML = '<span></span>'.repeat(REC_BARS);
+      recLevels = new Array(REC_BARS).fill(0);
+    }
+    recLevels.push(Math.max(0, Math.min(1, +v || 0))); recLevels.shift();
+    const bars = recWave.children;
+    for (let i = 0; i < REC_BARS; i++) {
+      const l = recLevels[i], quiet = l < 0.06;
+      bars[i].style.setProperty('--h', (quiet ? 3 : Math.round(5 + l * 24)) + 'px');
+      bars[i].classList.toggle('is-quiet', quiet);
+    }
+  }
   function dockRecordingStart(target) {
     // Wohin geht das Transkript am Ende? 'mgr' = Manager-Eingabezeile, sonst Terminal.
     recTarget = target === 'mgr' ? 'mgr' : 'term';
+    recSendAfter = false;
+    recLiveReset();
     setDockPage('rec');
     state.dockRecording = true;
     dockPages.rec.classList.remove('is-transcribing');
     document.getElementById('recConfirmBtn').disabled = false;
+    document.getElementById('recSendBtn').disabled = false;
     recStart = Date.now();
     document.getElementById('recTimer').textContent = '0:00';
     clearInterval(recTick);
@@ -10939,11 +11005,16 @@
     clearInterval(recTick);
     dockPages.rec.classList.add('is-transcribing');
     document.getElementById('recConfirmBtn').disabled = true;
+    document.getElementById('recSendBtn').disabled = true;
     document.getElementById('recTimer').textContent = '…';
   }
   function dockRecordingEnd(text, target) {
     clearInterval(recTick);
     state.dockRecording = false;
+    const sendNow = recSendAfter; recSendAfter = false;
+    recLiveReset();
+    // Nach dem Ende kommt das Original-Wellen-Markup zurück (Demo-Balken).
+    recWave.innerHTML = Array.from({ length: 22 }, (_, i) => `<span style="--h:${8 + ((i * 7) % 16)}px;animation-delay:${(i % 7) * 70}ms"></span>`).join('');
     dockPages.rec.classList.remove('is-transcribing');
     // Ziel: Manager-Eingabezeile ('mgr') oder Terminal-Eingabe (default).
     const mgr = (target || recTarget) === 'mgr';
@@ -10962,6 +11033,11 @@
       input.focus();
       input.value = (input.value ? input.value + ' ' : '') + text;
       if (!mgr) input.dispatchEvent(new Event('input', { bubbles: true }));
+      // ↑ statt ■: gleich abschicken, wie Claudes Senden-Pfeil.
+      if (sendNow) {
+        if (mgr) input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        else document.getElementById('dockSendBtn').click();
+      }
     }
     recTarget = 'term';
   }
@@ -10975,11 +11051,18 @@
   document.getElementById('recConfirmBtn').addEventListener('click', () => {
     confirmDictation();
   });
+  document.getElementById('recSendBtn').addEventListener('click', () => {
+    if (!state.dockRecording || dockPages.rec.classList.contains('is-transcribing')) return;
+    recSendAfter = true;
+    confirmDictation();
+  });
   // Das Mockup hat keinen echten Recorder — die Bridge ersetzt diese drei.
   function confirmDictation() { dockRecordingTranscribing(); setTimeout(() => dockRecordingEnd('(Demo) Transkript'), 1200); }
   window.dockRecordingStart = dockRecordingStart;
   window.dockRecordingTranscribing = dockRecordingTranscribing;
   window.dockRecordingEnd = dockRecordingEnd;
+  window.dockRecordingPartial = dockRecordingPartial;
+  window.dockRecordingLevel = dockRecordingLevel;
   window.confirmDictation = confirmDictation;
   window.setDockPage = setDockPage;
   window.syncDockTerminal = syncDockTerminal;

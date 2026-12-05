@@ -11,7 +11,7 @@
 // reconnect (`resume`) picks up a dictation that is still uploading or still
 // being transcribed, and a finished result is kept for a while to be fetched.
 
-import { nextCut, nextCutLegacy, edgePause, hasSpeech, speechAbove, quietFrom, findPauses, encodeWav, MIN_SEGMENT_SECS } from './dictation.segment';
+import { nextCut, nextCutLegacy, edgePause, hasSpeech, speechAbove, quietFrom, findPauses, findPauseSplit, encodeWav, MIN_SEGMENT_SECS } from './dictation.segment';
 import type { PcmStream } from './adts-pcm';
 import type { DictationStat } from './dictation.stats';
 import type { CapturedPiece, DictationCapture } from './dictation.capture';
@@ -39,6 +39,8 @@ export type DictationEvent =
   | { type: 'dictation:ack'; id: string; bytes: number }
   | { type: 'dictation:state'; id: string; status: DictationStatus | 'unknown'; bytes: number; text?: string; message?: string }
   | { type: 'dictation:progress'; id: string }
+  /** Live text while recording (only after setLive): everything said so far, may still change. */
+  | { type: 'dictation:partial'; id: string; text: string }
   | { type: 'dictation:result'; id: string; text: string }
   | { type: 'dictation:error'; id: string; message: string };
 
@@ -60,6 +62,16 @@ const SEGMENT_READY_SECS = 72;
 const TINY_RECORDING_BYTES = 4096;
 // A piece transcribed ahead takes this much of the trailing quiet along, so the last word is not clipped.
 const AHEAD_PAD_SECS = 0.15;
+// Live text (setLive): at most this often, and only with this much new audio.
+const LIVE_EVERY_MS = 1200;
+const LIVE_MIN_NEW_SECS = 0.4;
+// The open end longer than this is frozen at its last pause, so every live pass stays short (and cheap).
+const LIVE_FREEZE_SECS = 4;
+// Without any pause, frozen by force before this.
+const LIVE_MAX_TAIL_SECS = 12;
+
+/** Live text of one recording: frozen pieces since `from` (≥ the real cursor) and when it last ran. */
+interface LiveState { from: number; cursorSeen: number; frozen: string[]; at: number; upTo: number; text: string }
 
 interface Session {
   id: string;
@@ -110,6 +122,8 @@ export class DictationManager {
   private readonly doneTtlMs: number;
   private readonly idleTtlMs: number;
   private readonly cut: typeof nextCut;
+  /** Recordings that show their words while being spoken (the app's input bar). */
+  private live = new WeakMap<object, LiveState>();
 
   constructor(private deps: DictationDeps, opts: DictationOptions = {}) {
     this.throttleMs = opts.decodeThrottleMs ?? 500;
@@ -117,6 +131,12 @@ export class DictationManager {
     this.doneTtlMs = opts.doneTtlMs ?? 15 * 60_000;
     this.idleTtlMs = opts.idleTtlMs ?? 10 * 60_000;
     this.cut = opts.cut ?? nextCut;
+  }
+
+  /** This recording shows its words while being spoken: `dictation:partial` during the upload. */
+  setLive(id: string): void {
+    const s = this.sessions.get(id);
+    if (s && !this.live.has(s)) this.live.set(s, { from: 0, cursorSeen: 0, frozen: [], at: -Infinity, upTo: 0, text: '' });
   }
 
   start(id: string, format: DictationFormat, sink: Sink): void {
@@ -255,6 +275,7 @@ export class DictationManager {
       try {
         const samples = await this.transcribeReady(s, false);
         if (samples && s.pcm && !s.cancelled && s.status === 'receiving') await this.transcribeAhead(s, samples);
+        if (samples && s.pcm && !s.cancelled && s.status === 'receiving') await this.livePass(s, samples);
       } catch (err) {
         // A mid-stream hiccup is retried by the next pass / the final pass.
         this.deps.log(`[dictation] ${s.id}: stream pass failed (will retry): ${(err as Error).message}`);
@@ -331,6 +352,47 @@ export class DictationManager {
     if (s.cancelled) return;
     s.spec = { from, to, raw: text.trim(), text: this.fixed(text), above, checkFrom };
     this.deps.log(`[dictation] ${s.id}: ahead ${((to - from) / RATE).toFixed(1)}s audio -> ${ms}ms`);
+  }
+
+  /**
+   * Live text: the real pieces so far, pieces frozen at pauses since, and the open end.
+   * Each pass transcribes only the short open end (plus a piece when it freezes one).
+   */
+  private async livePass(s: Session, samples: Float32Array): Promise<void> {
+    const st = this.live.get(s);
+    if (!st) return;
+    const now = this.deps.now();
+    const end = samples.length;
+    if (now - st.at < LIVE_EVERY_MS || end - st.upTo < RATE * LIVE_MIN_NEW_SECS) return;
+    // A real piece was cut: its text replaces what was frozen for display.
+    if (s.cursor !== st.cursorSeen) { st.cursorSeen = s.cursor; st.from = s.cursor; st.frozen = []; }
+    if (st.from < s.cursor) st.from = s.cursor;
+    // Speech judged against the noise of the whole recording: pure room noise is never sent
+    // to Whisper (it hallucinates "Untertitel im Auftrag des ZDF" on silence).
+    const above = speechAbove(samples, 0, end, RATE);
+    if (!hasSpeech(samples, st.from, end, RATE, above)) return;
+    st.at = now; st.upTo = end;
+    const tr = async (a: number, b: number) => this.fixed(await this.deps.transcribeWav(encodeWav(samples.subarray(a, b), RATE).toString('base64')));
+    try {
+      if (end - st.from > RATE * LIVE_FREEZE_SECS) {
+        const pauses = findPauses(samples, st.from + RATE, end - Math.floor(RATE * 0.3), RATE, 0.4);
+        let cut: number | null = pauses.length ? Math.floor((pauses[pauses.length - 1].start + pauses[pauses.length - 1].end) / 2) : null;
+        if (cut === null && end - st.from > RATE * LIVE_MAX_TAIL_SECS) cut = findPauseSplit(samples, end - 2 * RATE, RATE, 1.5);
+        if (cut !== null && cut > st.from) {
+          const t = await tr(st.from, cut);
+          if (s.cancelled) return;
+          if (t) st.frozen.push(t);
+          st.from = cut;
+        }
+      }
+      const tail = hasSpeech(samples, st.from, end, RATE, above) ? await tr(st.from, end) : '';
+      if (s.cancelled || s.status !== 'receiving') return;
+      const text = [...s.texts, ...st.frozen, tail].filter(Boolean).join(' ');
+      if (text && text !== st.text) { st.text = text; this.emit(s, { type: 'dictation:partial', id: s.id, text }); }
+    } catch (err) {
+      // Only the live view: the real pieces and the result are unaffected.
+      this.deps.log(`[dictation] ${s.id}: live pass failed (ignored): ${(err as Error).message}`);
+    }
   }
 
   private fixed(text: string): string {

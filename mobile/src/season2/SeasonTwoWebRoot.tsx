@@ -1375,6 +1375,9 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
       else call('dictationResult', card ?? '', '');
       call('toast', msg);
     },
+    // Wie Claude: die Worte laufen während der Aufnahme in der Leiste mit, die Spur folgt der Stimme.
+    onPartial: (text: string) => { if (micCard.current !== REMOTE_MIC) call('dictationPartial', text); },
+    onLevel: (v: number) => { if (micCard.current !== REMOTE_MIC) call('dictationLevel', Math.round(v * 100) / 100); },
   });
 
   useEffect(() => {

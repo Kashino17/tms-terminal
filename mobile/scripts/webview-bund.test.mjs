@@ -753,6 +753,58 @@ if (!PW) {
     } finally { await browser.close(); }
   });
 
+  // Wie Claudes Eingabeleiste (Video 05.12.): Worte laufen live mit, die Spur folgt der Stimme, ↑ schickt ab.
+  test('Diktat-Leiste: Live-Worte über den Knöpfen, laufende Spur, ■ ins Feld, ↑ sendet', async () => {
+    const { browser, page, errors, posts } = await boot();
+    try {
+      await page.evaluate(() => {
+        window.TMSBridge.restoreSessions([{ sessionId: 'S-A', name: 'Eins', serverId: 'A' }]);
+        show('terminals');
+      });
+      await page.waitForTimeout(500);
+      await page.evaluate(() => window.startDictation());
+      await page.waitForTimeout(300);
+      assert.equal((await posts('mic:start')).length, 1);
+      const h0 = await page.evaluate(() => document.getElementById('dock').getBoundingClientRect().height);
+      await page.evaluate(() => { window.TMSBridge.dictationPartial('Ich hätte gerne'); });
+      await page.evaluate(() => { window.TMSBridge.dictationPartial('Ich hätte gerne, dass die Art und Weise der Transkribierung so ähnlich ist wie hier.'); });
+      const live = await page.evaluate(() => {
+        const l = document.getElementById('recLive');
+        return { hidden: l.hidden, text: l.textContent, fresh: [...l.querySelectorAll('.w-new')].map((s) => s.textContent).slice(0, 2), dockH: document.getElementById('dock').getBoundingClientRect().height,
+          btns: ['recCancelBtn', 'recConfirmBtn', 'recSendBtn'].map((id) => !!document.getElementById(id).getBoundingClientRect().width) };
+      });
+      assert.equal(live.hidden, false);
+      assert.match(live.text, /^Ich hätte gerne, dass .* wie hier\.$/);
+      assert.deepEqual(live.fresh, ['gerne,', 'dass'], 'nur die neuen Worte blenden ein');
+      assert.ok(live.dockH > h0 + 30, `Leiste wächst nach oben: ${h0} → ${live.dockH}`);
+      assert.deepEqual(live.btns, [true, true, true]);
+      // Levels: the trace runs right to left, silence as dots
+      await page.evaluate(() => { for (const v of [0, 0.8, 0.5, 0]) window.TMSBridge.dictationLevel(v); });
+      const wave = await page.evaluate(() => { const b = [...document.querySelectorAll('#recWave span')]; return { n: b.length, last: b.slice(-4).map((s) => s.classList.contains('is-quiet') ? '.' : '|').join('') }; });
+      assert.equal(wave.n, 64); assert.equal(wave.last, '.||.');
+      // ↑: stop, and when the text is there it goes off right away
+      await page.click('#recSendBtn');
+      await page.waitForTimeout(200);
+      assert.equal((await posts('mic:stop')).length, 1);
+      await page.evaluate(() => window.TMSBridge.dictationResult('', 'Hallo Welt'));
+      await page.waitForTimeout(400);
+      const sent = await page.evaluate(() => window.__posts.filter((p) => p.type === 'terminal:input').map((p) => p.payload.data).join(''));
+      assert.match(sent, /Hallo Welt/);
+      assert.match(sent, /\r/, 'abgeschickt');
+      assert.equal(await page.evaluate(() => document.getElementById('recLive').hidden), true, 'danach wieder leer');
+      // ■: the text only lands in the field
+      await page.evaluate(() => window.startDictation());
+      await page.waitForTimeout(200);
+      const before = await page.evaluate(() => window.__posts.length);
+      await page.click('#recConfirmBtn');
+      await page.evaluate(() => window.TMSBridge.dictationResult('', 'nur ins Feld'));
+      await page.waitForTimeout(400);
+      const after = await page.evaluate((n) => window.__posts.slice(n).filter((p) => p.type === 'terminal:input').map((p) => p.payload.data).join(''), before);
+      assert.doesNotMatch(after, /\r/, '■ schickt nicht ab');
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+  });
+
   // Jeder Ping weckt das Funkmodul. Alle 3 s lohnt nur, wenn der Wert auch zu
   // sehen ist — zugeklappt mit Terminal vorne steht er nirgends.
   test('Ping-Anzeige: die Seite meldet, ob gerade ein Ping-Wert zu sehen ist', async () => {

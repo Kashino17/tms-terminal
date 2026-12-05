@@ -23,7 +23,7 @@ export interface DictationIO {
   now(): number;
 }
 
-export type DictationOutcome = 'result' | 'error' | 'restart' | null;
+export type DictationOutcome = 'result' | 'error' | 'restart' | 'partial' | null;
 
 interface ServerMsg { type: string; payload?: { id?: string; [k: string]: any } }
 
@@ -59,6 +59,9 @@ export class DictationUpload {
   ) {
     this.lastHeard = io.now();
   }
+
+  /** The newest live text (dictation:partial), if the server sends it. */
+  partial = '';
 
   get done(): boolean { return this.text !== null || this.error !== null; }
 
@@ -126,6 +129,11 @@ export class DictationUpload {
         this.ackSeen = true;
         this.awaitingRestart = false;
         return null;
+      case 'dictation:partial':
+        // Live words while recording (asked for with `live: true`): shown, never the result.
+        if (this.done || typeof p.text !== 'string') return null;
+        this.partial = p.text;
+        return 'partial';
       case 'dictation:result':
         if (this.done) return null;
         this.text = typeof p.text === 'string' ? p.text : '';

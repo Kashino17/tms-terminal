@@ -65,6 +65,8 @@ export function handleDictationMessage(manager: DictationManager, msg: { type?: 
       manager.resume(id, sink);
       break;
   }
+  // The app's input bar shows the words while they are spoken (like Claude's): opt-in, it costs Whisper passes.
+  if (type === 'dictation:start' && p.live === true) manager.setLive(id);
   return true;
 }
 

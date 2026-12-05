@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Rem aufgeraeumt: Die Rem-Blase erscheint nicht mehr in TMS selbst und nie auf dem Sperrbildschirm (dort ist sie ganz aus, kein Akku). Rems Sprechblase ist kompakt, laesst sich mit dem Strich einklappen und folgt dem Kreis beim Ziehen; ein Tipp auf ihre Worte oeffnet den neuen Verlauf (auch im Raum oben). Terminals: Ein ueberlasteter Mac fuehrt nicht mehr dazu, dass die App Terminals verwirft und neue startet; verlorene Terminals tauchen wieder auf. Mac spart Strom: Rem liest nur noch Terminals neu, in denen sich etwas getan hat. Rem hat jetzt eine eigene Persoenlichkeit mit Vorgeschichte (Mac-Update noetig)." \
+            --notes "Diktat wie bei Claude: Waehrend du sprichst, laufen deine Worte live in der Leiste mit, die Wellenform folgt deiner Stimme. Quadrat = Aufnahme stoppen und Text ins Feld, Pfeil nach oben = stoppen und direkt abschicken, X = verwerfen. Live-Text braucht das Mac-Update (tms-terminal update). Enthaelt alles aus v1.168.0." \
             --latest

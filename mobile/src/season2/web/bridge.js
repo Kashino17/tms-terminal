@@ -1800,6 +1800,9 @@
       if (typeof window.setIslandMicBadge === 'function') window.setIslandMicBadge(false);
     },
     dictationTranscribing: function () { window.dockRecordingTranscribing(); },
+    /** Live words and the level while recording (the bar shows them like Claude's). */
+    dictationPartial: function (text) { if (typeof window.dockRecordingPartial === 'function') window.dockRecordingPartial(text); },
+    dictationLevel: function (v) { if (typeof window.dockRecordingLevel === 'function') window.dockRecordingLevel(v); },
     toast: function (msg) { if (typeof window.toast === 'function') window.toast(msg); },
   };
 

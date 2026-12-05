@@ -26,7 +26,10 @@ import { DictationUpload, type DictationIO } from './dictationClient';
 export type MicState = 'idle' | 'recording' | 'processing';
 
 const KEEP_AWAKE_TAG = 'tms-dictation';
-const PUMP_INTERVAL_MS = 2000;
+// Short, so the live words (dictation:partial) follow the voice closely — a chunk is a few KB.
+const PUMP_INTERVAL_MS = 700;
+/** How often the recorder reports its level (the bar's running waveform). */
+const LEVEL_MS = 80;
 const ACK_WAIT_MS = 5000;
 const SILENCE_RESUME_MS = 60_000;
 const SILENCE_CHECK_MS = 15_000;
@@ -35,6 +38,8 @@ const SILENCE_CHECK_MS = 15_000;
 const LEGACY_TIMEOUT_MS = 90_000;
 
 const RECORDING_OPTIONS = {
+  // The level for the bar's waveform (dBFS in each status update).
+  isMeteringEnabled: true,
   android: {
     // AAC in an ADTS stream (MediaRecorder OutputFormat.AAC_ADTS = 6,
     // AudioEncoder.AAC = 3). Unlike MP4/m4a (index at the END of the file),
@@ -73,6 +78,16 @@ interface UseDictationArgs {
   sessionId: string | undefined;
   onText: (text: string) => void;
   onError?: (message: string) => void;
+  /** Live words while recording (like Claude's input bar). */
+  onPartial?: (text: string) => void;
+  /** Microphone level 0..1, every LEVEL_MS while recording. */
+  onLevel?: (level: number) => void;
+}
+
+/** dBFS (−160…0) → 0..1 for the waveform: quiet room ≈ 0, speech ≈ 0.4–0.9. */
+export function levelFromDb(db: number): number {
+  if (!Number.isFinite(db)) return 0;
+  return Math.max(0, Math.min(1, (db + 55) / 45));
 }
 
 /** iOS only: recording mode routes every sound to the earpiece — switch it off again. */
@@ -85,7 +100,7 @@ function newDictationId(): string {
   return `d${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 }
 
-export function useDictation({ wsService, sessionId, onText, onError }: UseDictationArgs) {
+export function useDictation({ wsService, sessionId, onText, onError, onPartial, onLevel }: UseDictationArgs) {
   const [micState, setMicState] = useState<MicState>('idle');
   const recordingRef = useRef<Audio.Recording | null>(null);
   const uriRef = useRef<string | null>(null);
@@ -101,6 +116,10 @@ export function useDictation({ wsService, sessionId, onText, onError }: UseDicta
   const onErrorRef = useRef(onError);
   onTextRef.current = onText;
   onErrorRef.current = onError;
+  const onPartialRef = useRef(onPartial);
+  const onLevelRef = useRef(onLevel);
+  onPartialRef.current = onPartial;
+  onLevelRef.current = onLevel;
 
   const stopPump = useCallback(() => {
     if (pumpTimerRef.current) { clearInterval(pumpTimerRef.current); pumpTimerRef.current = null; }
@@ -145,7 +164,8 @@ export function useDictation({ wsService, sessionId, onText, onError }: UseDicta
       const upload = uploadRef.current;
       if (upload && m.type.startsWith('dictation:')) {
         const outcome = upload.onServer(m);
-        if (outcome === 'result') deliver(upload.text ?? '');
+        if (outcome === 'partial') { if (!upload.isEnded) onPartialRef.current?.(upload.partial); }
+        else if (outcome === 'result') deliver(upload.text ?? '');
         else if (outcome === 'error') fail(upload.error ?? 'Transkription fehlgeschlagen');
         else if (outcome === 'restart' && upload.isEnded) upload.finish().catch(() => {});
         return;
@@ -294,7 +314,14 @@ export function useDictation({ wsService, sessionId, onText, onError }: UseDicta
       recordingRef.current = recording;
       uriRef.current = uri;
       startedAtRef.current = Date.now();
-      const upload = new DictationUpload(newDictationId(), STREAM_FORMAT, false, makeIO(uri));
+      if (onLevelRef.current) {
+        recording.setProgressUpdateInterval(LEVEL_MS);
+        recording.setOnRecordingStatusUpdate((st) => {
+          if (recordingRef.current === recording && st.isRecording && typeof st.metering === 'number') onLevelRef.current?.(levelFromDb(st.metering));
+        });
+      }
+      // live: the server sends the words while they are spoken (old servers ignore it).
+      const upload = new DictationUpload(newDictationId(), STREAM_FORMAT, false, makeIO(uri), onPartialRef.current ? { live: true } : {});
       uploadRef.current = upload;
       upload.begin();
       pumpTimerRef.current = setInterval(() => { upload.pump().catch(() => {}); }, PUMP_INTERVAL_MS);
