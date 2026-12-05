@@ -12,8 +12,9 @@ import { LlmOffline, type ChatMsg, type LlmEvent, type ToolCall, type ToolSpec }
 import type { RemMemory } from './memory';
 import { systemPrompt } from './persona';
 import type { RemTerminal, RemTermState, TerminalBoard } from './terminals';
-import { langOf, langRuns, sayNumbers, SentenceStream, speakable, splitActions, claimsGone, claimsAction, claimsMachine } from './text';
-import { runTool, TOOL_SPECS, type RemCard, type RemPanel, type ToolCtx } from './tools';
+import { normName, likeness } from './terminals';
+import { langOf, langRuns, sayNumbers, SentenceStream, speakable, splitActions, claimsGone, claimsAction, claimsMachine, forwardIntent, echoOfRecent } from './text';
+import { runTool, sendWords, TOOL_SPECS, type RemCard, type RemPanel, type ToolCtx } from './tools';
 
 export const LOOK_AHEAD = 2;
 const MAX_ROUNDS = 4;
@@ -46,6 +47,8 @@ export interface RemDeps {
   send(msg: RemOut): void;
   model(): Promise<string | null>;
   llm(req: { model: string; messages: ChatMsg[]; tools: ToolSpec[]; signal: AbortSignal }): AsyncIterable<LlmEvent>;
+  /** A heard sentence clearly meant for someone else (people in his room, a call, TV)? */
+  elsewhere?(model: string, context: string, heard: string): Promise<boolean>;
   synth(text: string, opts: { ref?: string; refText?: string; lang?: 'german' | 'russian'; leadMs?: number }): Promise<{ audio: Buffer; ms: number; envelope: number[] }>;
   voice: { ref: string; refText: string };
   board: TerminalBoard;
@@ -80,7 +83,16 @@ interface Turn {
   stored?: boolean;
   /** The terminal the turn was about: the last one a tool touched, or the announced one. */
   about?: RemTerminal;
+  /** The model judged the sentence not meant for her ([still]): no voice, nothing kept. */
+  silent?: boolean;
 }
+
+/** Her answer when a sentence was not meant for her (he talks to someone else, background voices). */
+const STILL_RE = /^\W*still\W*$/i;
+/** How long "ihm" means the terminal last talked about. */
+const FOCUS_TTL_MS = 10 * 60_000;
+/** Her own sentences this long ago can still come back through the phone's mic. */
+const ECHO_WINDOW_MS = 60_000;
 
 /** How much of a terminal's screen goes into an announcement (prompt time ≈ 2.4 ms per token). */
 const NOTE_ROWS = 25;
@@ -118,7 +130,7 @@ function toolTerminal(args: string): string {
 }
 function ackLine(result: string, name: string): string {
   if (/^Gedrückt/.test(result)) return `Erledigt, bei ${name} ist Ja gedrückt.`;
-  if (/^Wörtlich gesendet/.test(result)) return `Erledigt, ${name} hat deine Antwort.`;
+  if (/^Wörtlich gesendet/.test(result)) return `Erledigt, ${name} hat deine Nachricht.`;
   if (/gestoppt/.test(result)) return 'Okay, ich hab nichts geschickt.';
   return result;
 }
@@ -137,6 +149,10 @@ export class RemSession {
   private confirms = new Map<string, (ok: boolean) => void>();
   /** Rem's last turn ended offering to act on this terminal ("Soll ich ihm sagen …?"). */
   private offer: { terminal: string; at: number } | null = null;
+  /** The terminal the talk is about: "sag ihm noch …" goes there. */
+  private focus: { id: string; at: number } | null = null;
+  /** What she said lately (for her own voice coming back through the mic). */
+  private said: Array<{ at: number; text: string }> = [];
   private offBoard: () => void;
 
   constructor(private deps: RemDeps) {
@@ -162,10 +178,14 @@ export class RemSession {
 
   dispose(): void { this.close(); this.offBoard(); }
 
-  /** What the user said (dictation) or typed. */
-  hear(text: string): void {
+  /** What the user said (voice: from the mic) or typed. */
+  hear(text: string, opts: { voice?: boolean } = {}): void {
     const t = text.trim();
     if (!t) return;
+    // Her own words through the phone's speaker (field 05.12.: her sentence came back as his).
+    const now = this.nowMs();
+    this.said = this.said.filter((x) => now - x.at < ECHO_WINDOW_MS);
+    if (opts.voice && echoOfRecent(t, this.said.map((x) => x.text))) { this.log('[rem] heard her own words — dropped'); return; }
     const offer = this.offer;
     this.offer = null;
     // A short yes to what Rem just offered is carried out here, not by the model: the
@@ -174,7 +194,54 @@ export class RemSession {
       const target = this.deps.board.list().find((x) => x.id === offer.terminal);
       if (target) return this.carryOut(target, t);
     }
-    this.startTurn(t, true);
+    // "Sag Truscon …", "Sag ihm, dass …": sent here, not by the model — it invented the start word
+    // and nothing went out (field 05.12.). The countdown on the phone still lets him stop it.
+    // A name only when the words really are it ("Truscon die Tests" is not a misheard "Truscon").
+    const fw = forwardIntent(t, (n) => {
+      const hit = this.deps.board.find(n);
+      if (!hit) return null;
+      const a = normName(n), b = normName(hit.name);
+      return a === b || likeness(a, b) >= 0.8 ? hit : null;
+    });
+    if (fw) {
+      const target = fw.target === 'focus' ? this.focusTerminal() : fw.target;
+      if (target) return this.forward(target, fw.message, t);
+    }
+    this.startTurn(t, true, undefined, opts.voice === true);
+  }
+
+  /** The terminal being talked about; with just one open, that one. */
+  private focusTerminal(): RemTerminal | null {
+    const all = this.deps.board.list();
+    if (this.focus && this.nowMs() - this.focus.at < FOCUS_TTL_MS) {
+      const t = all.find((x) => x.id === this.focus!.id);
+      if (t) return t;
+    }
+    return all.length === 1 ? all[0] : null;
+  }
+
+  private setFocus(t: RemTerminal | undefined | null): void { if (t) this.focus = { id: t.id, at: this.nowMs() }; }
+
+  /** His words to a terminal (a plain yes to a waiting approval presses it). */
+  private forward(t: RemTerminal, message: string, utterance: string): void {
+    const turn = this.newTurn();
+    turn.about = t;
+    this.setFocus(t);
+    this.deps.memory.add({ role: 'user', content: utterance });
+    this.log(`[rem] turn ${turn.id}: forward → ${t.name} (${message.length} chars)`);
+    void (async () => {
+      this.setState('think');
+      const ctx: ToolCtx = { ...this.deps.toolBase, utterance, userSaidYes: true, confirm: (w, target) => this.askConfirm(w, target) };
+      const press = t.state === 'waiting' && (t.prompt?.kind === 'permission' || t.prompt?.kind === 'confirm') && isShortYes(message);
+      const r = press
+        ? await runTool({ id: `f${turn.id}`, name: 'approve', args: JSON.stringify({ terminal: t.name }) }, ctx)
+        : await sendWords(t, message, ctx);
+      if (this.turn !== turn) return;
+      this.log(`[rem] turn ${turn.id}: forward → ${t.name}: ${r.result}`);
+      if (r.ui?.card) this.deps.send({ type: 'rem:card', payload: r.ui.card });
+      this.sayFallback(turn, ackLine(r.result, t.name));
+      await this.finish(turn);
+    })().catch((e) => this.log(`[rem] turn ${turn.id} crashed: ${(e as Error)?.message ?? e}`));
   }
 
   stop(): void {
@@ -244,13 +311,13 @@ export class RemSession {
     return turn;
   }
 
-  private startTurn(text: string, fromUser: boolean, fallback?: string): void {
+  private startTurn(text: string, fromUser: boolean, fallback?: string, voice = false): void {
     const turn = this.newTurn();
-    void this.runTurn(turn, text, fromUser, fallback).catch((e) => this.log(`[rem] turn ${turn.id} crashed: ${(e as Error)?.message ?? e}`));
+    void this.runTurn(turn, text, fromUser, fallback, voice).catch((e) => this.log(`[rem] turn ${turn.id} crashed: ${(e as Error)?.message ?? e}`));
   }
 
   /** `fallback`: what Rem says when the model is off, fails or says nothing (announcements). */
-  private async runTurn(turn: Turn, text: string, fromUser: boolean, fallback?: string): Promise<void> {
+  private async runTurn(turn: Turn, text: string, fromUser: boolean, fallback?: string, voice = false): Promise<void> {
     const live = () => this.turn === turn && !turn.ctl.signal.aborted;
     this.setState('think');
     const model = await this.deps.model();
@@ -259,6 +326,17 @@ export class RemSession {
       this.log(`[rem] turn ${turn.id}: no model in LM Studio`);
       if (fallback) { this.sayFallback(turn, fallback); return this.finish(turn); }
       return this.sleep(turn);
+    }
+    // The phone hears the whole room: a sentence plainly for someone else gets no answer (field 05.12.).
+    if (voice && this.deps.elsewhere && !/^\W*rem\b/i.test(text)) {
+      const recent = this.deps.memory.load().slice(-2).map((m) => `${m.role === 'user' ? 'Kadir' : 'Rem'}: ${String(m.content).slice(0, 200)}`).join('\n');
+      const other = await this.deps.elsewhere(model, recent, text);
+      if (!live()) return;
+      if (other) {
+        this.log(`[rem] turn ${turn.id}: not meant for her (${text.length} chars) — silent`);
+        turn.silent = true;
+        return this.finish(turn);
+      }
     }
     this.log(`[rem] turn ${turn.id} start (${fromUser ? `user, ${text.length} chars` : 'note'}, ${model})`);
 
@@ -275,6 +353,7 @@ export class RemSession {
       utterance: fromUser ? text : '',
       userSaidYes: fromUser && YES_RE.test(text),
       confirm: (words, target) => this.askConfirm(words, target),
+      focus: this.focusTerminal(),
     };
 
     try {
@@ -285,6 +364,7 @@ export class RemSession {
         // never spoken, the rest of the round neither — the model is sent back.
         let guessed: 'gone' | 'did' | null = null;
         const say = (s: string) => {
+          if (fromUser && !turn.voiced && STILL_RE.test(s.replace(/[[\]]/g, ''))) { turn.silent = true; return; }
           if (!guessed && !turn.toolsUsed && claimsGone(s)) guessed = 'gone';
           if (!guessed && !turn.acted && claimsAction(s)) guessed = 'did';
           if (!guessed) this.voice(turn, s);
@@ -308,7 +388,16 @@ export class RemSession {
             : `(Hinweis vom System, nicht vom Nutzer: Du hast nichts gesendet oder gedrückt – das geht nur mit einem Werkzeug: send_words (mit dem ersten Wort seiner Nachricht), approve oder choose. Ruf es jetzt auf, oder frag ihn, was genau raus soll. Offene Terminals: ${names || 'keine'}.)` });
           continue;
         }
-        if (!calls.length) { if (said.trim()) this.remember(turn, said); break; }
+        if (!calls.length) {
+          if (turn.silent && !turn.voiced) {
+            // Not meant for her: no answer, and the sentence leaves her memory again.
+            this.log(`[rem] turn ${turn.id}: not meant for her — silent`);
+            this.deps.memory.dropLast('user');
+            break;
+          }
+          if (said.trim()) this.remember(turn, said);
+          break;
+        }
         turn.toolsUsed = true;
         if (calls.some((c) => ACTION_TOOLS.has(c.name))) turn.acted = true;
         for (const c of calls) { const name = toolTerminal(c.args); const t = name ? this.deps.board.find(name) : null; if (t) turn.about = t; }
@@ -326,7 +415,7 @@ export class RemSession {
         // Already answered and only put something on screen: another round would just say it again.
         if (said.trim() && calls.every((c) => DISPLAY_TOOLS.has(c.name))) { this.remember(turn, said); break; }
       }
-      if (fromUser && live() && !turn.voiced) { this.log(`[rem] turn ${turn.id}: nothing to say — asking back`); this.voice(turn, NOTHING_HEARD); }
+      if (fromUser && live() && !turn.voiced && !turn.silent) { this.log(`[rem] turn ${turn.id}: nothing to say — asking back`); this.voice(turn, NOTHING_HEARD); }
       if (!fromUser && fallback && live() && !turn.voiced) this.sayFallback(turn, fallback);
     } catch (e) {
       if (!live()) return;
@@ -359,6 +448,7 @@ export class RemSession {
   /** Queue one sentence for the voice. */
   private voice(turn: Turn, sentence: string): void {
     turn.spoken += sentence + ' ';
+    this.said.push({ at: this.nowMs(), text: sentence });
     // Stage directions: "*pause*" becomes silence, "*lacht*" disappears — never read out.
     for (const part of splitActions(sentence)) {
       const { speech, urls } = speakable(part.text);
@@ -402,6 +492,7 @@ export class RemSession {
     this.deps.send({ type: 'rem:speech', payload: { turn: turn.id, seq: turn.seq, text: '', lang: 'german', audio: '', ms: 0, envelope: [], last: true } });
     this.turn = null;
     this.offer = offerIn(turn.spoken) && turn.about ? { terminal: turn.about.id, at: this.nowMs() } : null;
+    this.setFocus(turn.about);
     this.log(`[rem] turn ${turn.id} done (${turn.seq} pieces)`);
     this.setState('listen');
     const next = this.pendingEvents.shift();

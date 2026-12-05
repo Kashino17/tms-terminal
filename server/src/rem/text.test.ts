@@ -119,3 +119,35 @@ test('claimsMachine: Rem über sich als Maschine (Feld-Log 05.12.) — Arbeit ü
   for (const s of ['Claude schreibt gerade Code für die Landingpage.', 'Ich bin Rem, dein Mensch aus Fleisch und Blut.', 'Das Modell im Terminal Improve LP wartet.', 'Bin gerade digital erschöpft vom Bouldern? Nee, körperlich.'])
     assert.equal(claimsMachine(s), false, s);
 });
+
+import { forwardIntent, echoOfRecent } from './text';
+const T = ['Truscon', 'Improve LP', 'Rems room'];
+const res = (n: string) => T.find((t) => t.toLowerCase().replace(/\s/g, '') === n.toLowerCase().replace(/[^a-z]/g, '')) ?? null;
+
+test('forwardIntent: Weiterleiten erkennt der Server selbst (Feld 05.12.: Startwort vom Modell erfunden)', () => {
+  const f = (s: string) => { const r = forwardIntent(s, res); return r ? `${r.target}|${r.message}` : null; };
+  assert.equal(f('Sag, dass diese 7 Dollar klar gehen. So, mach das ruhig, ist okay.'), 'focus|Diese 7 Dollar klar gehen. So, mach das ruhig, ist okay.');
+  assert.equal(f('Sag Truscon, die 7 Dollar gehen klar.'), 'Truscon|Die 7 Dollar gehen klar.');
+  assert.equal(f('Sag Truscon die Tests sollen laufen'), 'Truscon|Die Tests sollen laufen');
+  assert.equal(f('Okay, sag ihm, er soll weitermachen.'), 'focus|Er soll weitermachen.');
+  assert.equal(f('Und sag ihm noch, dass er die Tests laufen lassen soll.'), 'focus|Er die Tests laufen lassen soll.');
+  assert.equal(f('Schreib Improve LP: Button entfernen und deployen.'), 'Improve LP|Button entfernen und deployen.');
+  assert.equal(f('Gib Truscon Bescheid, dass Option 1 passt.'), 'Truscon|Option 1 passt.');
+  assert.equal(f('Frag ihn, ob die Migration durch ist.'), 'focus|Ob die Migration durch ist.');
+  assert.equal(f('Antworte: ja, Haupt-Branch mergen.'), 'focus|Ja, Haupt-Branch mergen.');
+  // Not for a terminal
+  assert.equal(f('Sag mal, wie geht es dir?'), null);
+  assert.equal(f('Sag mir, was in Truscon los ist.'), null);
+  assert.equal(f('Was läuft in den Terminals?'), null);
+  assert.equal(f('Sagen wir mal so, das war gut.'), null);
+  assert.equal(f('Sag ihm'), null);
+});
+
+test('echoOfRecent: ihre eigenen Worte aus dem Lautsprecher (Feld 05.12.), seine eigenen nicht', () => {
+  const said = ['Kein Problem, Kadir-kun. Ja, es ist gut.', 'Mischa ist auch noch wach? Der Junge von dir, der 17-jährige – oder meinst du eine andere Mai?'];
+  assert.equal(echoOfRecent('Kein Problem, Kadir Kun. Ja, es ist gut. Der Junge von dir, der ist im Zeitjährige. Oder meinst du eine andere Mai?', said), true);
+  assert.equal(echoOfRecent('Der Junge von dir, der 17-jährige', said), true);
+  assert.equal(echoOfRecent('Nein, ich meine Mischa, deinen Bruder.', said), false);
+  assert.equal(echoOfRecent('Ja, es ist gut so, schick es ab.', said), false);
+  assert.equal(echoOfRecent('Ja.', said), false);
+});

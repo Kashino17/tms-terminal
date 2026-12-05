@@ -135,7 +135,7 @@ export function normName(s: string): string {
 }
 
 /** 1 = same, 0 = nothing alike (edit distance relative to the longer name). */
-function likeness(a: string, b: string): number {
+export function likeness(a: string, b: string): number {
   if (!a || !b) return 0;
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
   for (let i = 1; i <= a.length; i++) {

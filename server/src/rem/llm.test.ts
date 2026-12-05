@@ -56,3 +56,13 @@ test('pickModel: Qwen4 zuerst, dann Qwen3.6, sonst das erste Sprachmodell', asyn
   assert.equal(await pickModel(list([])), null);
   assert.equal(await pickModel((async () => { throw new TypeError('fetch failed'); }) as typeof fetch), null);
 });
+
+test('spokeToSomeoneElse: „ja“ → fremd, alles andere / Fehler / zu langsam → nicht fremd', async () => {
+  const { spokeToSomeoneElse } = await import('./llm');
+  const answer = (content: string) => (async () => new Response(JSON.stringify({ choices: [{ message: { content } }] }))) as unknown as typeof fetch;
+  assert.equal(await spokeToSomeoneElse('m', '', 'Ja Mama', 1500, answer('ja')), true);
+  assert.equal(await spokeToSomeoneElse('m', '', 'Was läuft?', 1500, answer('nein')), false);
+  assert.equal(await spokeToSomeoneElse('m', '', 'x', 1500, (async () => { throw new Error('offline'); }) as unknown as typeof fetch), false);
+  const slow = ((_u: string, init: { signal: AbortSignal }) => new Promise((_r, rej) => init.signal.addEventListener('abort', () => rej(new Error('aborted'))))) as unknown as typeof fetch;
+  assert.equal(await spokeToSomeoneElse('m', '', 'x', 50, slow), false);
+});

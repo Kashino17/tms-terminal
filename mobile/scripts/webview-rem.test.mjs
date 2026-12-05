@@ -223,6 +223,23 @@ if (!PW) {
     } finally { await browser.close(); }
   });
 
+  // Feld 05.12.: „Mute geht nicht“ — der Fingertipp traf das Symbol, der erste Handler ersetzte es,
+  // der zweite fand vom entfernten Symbol aus keinen Knopf mehr: die App erfuhr nie davon.
+  test('Stumm: ein Fingertipp aufs Symbol schaltet wirklich stumm und wieder an', async () => {
+    const { browser, page, errors } = await boot();
+    try {
+      await tap(page, '.rl-fab');
+      const mics = () => page.evaluate(() => window.__msgs.filter((m) => m.type === 'rem:mic').map((m) => m.payload.muted));
+      const icon = '[data-act="mute"] svg';
+      await tap(page, icon);
+      assert.deepEqual(await mics(), [true], 'stumm gemeldet');
+      assert.equal(await page.evaluate(() => document.querySelector('[data-act="mute"]').classList.contains('is-off')), true);
+      await tap(page, icon);
+      assert.deepEqual(await mics(), [true, false], 'wieder an gemeldet');
+      assert.deepEqual(errors, []);
+    } finally { await browser.close(); }
+  });
+
   test('Raum: Verlauf-Knopf zeigt, was im Raum gesagt wurde', async () => {
     const { browser, page, errors } = await boot();
     try {

@@ -1053,7 +1053,8 @@
     if (a === 'min') minimize();
     else if (a === 'overview') { showOverview(); }
     else if (a === 'closePanel') closePanel();
-    else if (a === 'mute') { b.classList.toggle('is-off'); b.innerHTML = ic(b.classList.contains('is-off') ? 'micOff' : 'mic'); }
+    // Live, the real handler owns the button (it ran first and read the old state: mute sent "on").
+    else if (a === 'mute' && !liveInstalled) { b.classList.toggle('is-off'); b.innerHTML = ic(b.classList.contains('is-off') ? 'micOff' : 'mic'); }
     else if (a === 'orb') { if (orbWaiter) { const w = orbWaiter; orbWaiter = null; w(); } else if (current) { stopSpeech(); setState('listen'); } }
     else if (a === 'end') endCall();
     else if (a === 'start') start();
@@ -1083,7 +1084,9 @@
      LIVE: the real room. React Native drives it through window.RemRoom; what
      the user does goes out through window.__remOut(type, payload).
      ========================================================================== */
+  let liveInstalled = false;
   function installLive() {
+    liveInstalled = true;
     const out = (type, payload) => { try { window.__remOut && window.__remOut(type, payload || {}); } catch (e) { /* noop */ } };
     // Holding the circle (outside the room) = talk; the bubble shows "…" at once, RN fills it.
     onCircleHold = (down) => { if (down) talkSay({ you: '' }); out('hold', { down, where: 'circle' }); };
@@ -1294,7 +1297,8 @@
       const a = b.dataset.act;
       if (a === 'orb' && swallowClick) { swallowClick = false; return; }
       if (a === 'orb') { if (room.dataset.state === 'speak' || room.dataset.state === 'think') { stopPiece(); out('stop'); setState('listen'); } else if (muted) { muted = false; const m = $('[data-act="mute"]', room); m.classList.remove('is-off'); m.innerHTML = ic('mic'); out('mic', { muted }); } }
-      else if (a === 'mute') { muted = b.classList.contains('is-off'); out('mic', { muted }); }
+      // Its own state, not the icon's: the icon is replaced on every tap (field 05.12.: mute sent "on").
+      else if (a === 'mute') { muted = !muted; b.classList.toggle('is-off', muted); b.innerHTML = ic(muted ? 'micOff' : 'mic'); out('mic', { muted }); }
       else if (a === 'kb') { typeBox.classList.toggle('is-on'); if (typeBox.classList.contains('is-on')) typeBox.querySelector('input').focus(); }
       else if (a === 'min') out('minimize');
       else if (a === 'end') { liveClose(); out('close'); }

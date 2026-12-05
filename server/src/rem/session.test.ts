@@ -251,7 +251,7 @@ test('„Ich hab’s ihm gesagt“ ohne Werkzeug wird nicht gesprochen — Rem m
     [{ type: 'text', delta: "Ich hab's ihm gesagt, er legt los." }],
     [{ type: 'text', delta: 'Moment, das mach ich richtig.' }],
   ]);
-  s.open(); s.hear('Sag Pinterest Scraper, er soll weitermachen.');
+  s.open(); s.hear('Kannst du dem Scraper ausrichten, er soll weitermachen?');
   await done(out);
   const texts = speech(out).map((p) => p.text).filter(Boolean);
   assert.ok(!texts.some((t) => /gesagt/.test(t)), JSON.stringify(texts));
@@ -277,7 +277,7 @@ test('„Ja, bitte.“ auf Rems Angebot → der Server schickt es selbst ab, ohn
   await done(out);
   assert.deepEqual(pasted, ['p1 Ja, bitte.\r']);
   assert.equal(seen.length, 2, 'kein weiterer Modell-Zug');
-  assert.match(speech(out).map((p) => p.text).join(' '), /Pinterest Scraper hat deine Antwort/);
+  assert.match(speech(out).map((p) => p.text).join(' '), /Pinterest Scraper hat deine Nachricht/);
 });
 
 test('ein Ja mit eigenem Inhalt nach dem Angebot geht ans Modell (das schickt dann seine Worte)', async () => {
@@ -329,4 +329,76 @@ test('Unterbrechung mitten im Strom: kein weiteres Stück, Gesagtes gemerkt', as
   assert.equal(mem.length, 1);
   assert.equal(mem[0], 'Das ist die Apfel. …');
   assert.ok(!/Traube/.test(mem[0]), mem[0]);
+});
+
+// Field 05.12.: "Sag, dass diese 7 Dollar klar gehen." — the model invented the start word, nothing went out.
+test('Weiterleiten ohne Modell: „Sag Pinterest Scraper, …“ geht nach dem Countdown raus, „Sag ihm noch …“ an dasselbe Terminal', async () => {
+  const pasted: string[] = [];
+  const { s, out, seen } = setup([], { toolBase: { paste: async (sid, t) => { pasted.push(`${sid} ${t}`); return true; } } });
+  s.open();
+  s.hear('Sag Pinterest Scraper, die 7 Dollar gehen klar.', { voice: true });
+  let conf = await waitFor(() => out.find((m) => m.type === 'rem:confirm')) as { payload: { id: string; text: string } } | undefined;
+  assert.equal(conf?.payload.text, 'Die 7 Dollar gehen klar.');
+  s.confirm(conf!.payload.id, true);
+  await done(out);
+  assert.match(speech(out).map((p) => p.text).join(' '), /Pinterest Scraper hat deine Nachricht/);
+  out.length = 0;
+  s.hear('Und sag ihm noch, dass er danach die Tests laufen lassen soll.', { voice: true });
+  conf = await waitFor(() => out.find((m) => m.type === 'rem:confirm')) as typeof conf;
+  assert.equal(conf?.payload.text, 'Er danach die Tests laufen lassen soll.');
+  s.confirm(conf!.payload.id, true);
+  await done(out);
+  assert.deepEqual(pasted, ['p1 Die 7 Dollar gehen klar.\r', 'p1 Er danach die Tests laufen lassen soll.\r']);
+  assert.equal(seen.length, 0, 'kein Modell-Zug');
+});
+
+test('send_words mit erfundenem Startwort: die Nachricht kommt aus seinem Satz', async () => {
+  const pasted: string[] = [];
+  const { s, out } = setup([
+    [{ type: 'tools', calls: [{ id: 'c1', name: 'send_words', args: '{"terminal":"Pinterest Scraper","from_word":"Ich hab gesagt GoFoot."}' }] }],
+    [{ type: 'text', delta: 'Erledigt.' }],
+  ], { toolBase: { paste: async (sid, t) => { pasted.push(`${sid} ${t}`); return true; } } });
+  s.open();
+  s.hear('Kannst du Pinterest Scraper bitte ausrichten: der Preis passt so.');
+  const conf = await waitFor(() => out.find((m) => m.type === 'rem:confirm')) as { payload: { id: string; text: string } } | undefined;
+  assert.ok(conf, 'Countdown statt Rückfrage');
+  s.confirm(conf.payload.id, true);
+  await done(out);
+  assert.equal(pasted.length, 1);
+  assert.match(pasted[0], /^p1 /);
+});
+
+test('[still]: ein Satz, der nicht ihr galt — keine Antwort, nichts im Gedächtnis', async () => {
+  const { s, out } = setup([[{ type: 'text', delta: '[still]' }]]);
+  const mem = (s as unknown as { deps: RemDeps }).deps.memory;
+  s.open();
+  s.hear('Ja Mama, ich komm gleich runter zum Essen.', { voice: true });
+  await waitFor(() => out.some((m) => m.type === 'rem:speech' && (m.payload as { last: boolean }).last), 2000);
+  assert.deepEqual(speech(out).map((p) => p.text).filter(Boolean), [], 'nichts gesagt');
+  assert.deepEqual(mem.load(), []);
+});
+
+test('ihre eigenen Worte kommen übers Mikro zurück → verworfen, kein Modell-Zug', async () => {
+  const { s, out, seen } = setup([[{ type: 'text', delta: 'Mischa ist auch noch wach? Der Junge von dir, der 17-jährige – oder meinst du eine andere Mai?' }]]);
+  s.open(); s.hear('Ist Mai noch wach?'); await done(out);
+  s.hear('Der Junge von dir, der ist im Zeitjährige. Oder meinst du eine andere Mai?', { voice: true });
+  await settle();
+  assert.equal(seen.length, 1, 'kein zweiter Zug');
+  // typed, the same words are his
+});
+
+test('gesprochener Satz an jemand anderen (Prüfung sagt „ja“): keine Antwort, kein Gedächtnis; getippt wird nie geprüft', async () => {
+  const asked: string[] = [];
+  const { s, out, seen } = setup([[{ type: 'text', delta: 'Klar, ich bin da.' }]], { elsewhere: async (_m, _c, heard) => { asked.push(heard); return /Mama/.test(heard); } });
+  const mem = (s as unknown as { deps: RemDeps }).deps.memory;
+  s.open();
+  s.hear('Ja Mama, ich komm gleich runter zum Essen.', { voice: true });
+  await waitFor(() => out.some((m) => m.type === 'rem:speech' && (m.payload as { last: boolean }).last), 2000);
+  assert.equal(seen.length, 0, 'kein Modell-Zug');
+  assert.deepEqual(mem.load(), []);
+  out.length = 0;
+  s.hear('Bist du noch da?');
+  await done(out);
+  assert.deepEqual(asked, ['Ja Mama, ich komm gleich runter zum Essen.'], 'getippt: keine Prüfung');
+  assert.match(speech(out).map((p) => p.text).join(' '), /ich bin da/);
 });

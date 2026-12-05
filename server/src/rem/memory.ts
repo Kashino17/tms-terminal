@@ -39,6 +39,13 @@ export class RemMemory {
     }
   }
 
+  /** Drops the last message when it is `role`'s (a sentence that was not meant for her). */
+  dropLast(role: 'user' | 'assistant'): void {
+    if (this.msgs[this.msgs.length - 1]?.role !== role) return;
+    this.msgs.pop();
+    this.scheduleSave();
+  }
+
   /** Forget everything (the app's "Leeren" in Rem's history). */
   clear(): void {
     this.msgs = [];

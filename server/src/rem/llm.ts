@@ -42,6 +42,39 @@ function wireMessages(messages: ChatMsg[]): unknown[] {
     : m.tool_call_id ? { role: m.role, content: m.content, tool_call_id: m.tool_call_id } : { role: m.role, content: m.content });
 }
 
+const OTHER_SYS = `Kadir redet per Sprache mit Rem, seiner Assistentin. Rem wohnt in Sankt Petersburg und kümmert sich um seine Terminals (Programme, an denen KIs für ihn arbeiten). Sein Handy-Mikrofon hört alles im Raum mit.
+Frage: Redet Kadir mit dem letzten Satz eindeutig mit jemand ANDEREM als Rem – mit Menschen bei ihm im Raum, am Telefon, oder ist es ein fremdes Gespräch / Fernsehen?
+Fragen, Bitten und Kommentare, die an Rem gehen könnten – auch über Arbeit, Kosten, Terminals, ihr Leben, kurze Reaktionen wie „okay“ – zählen NICHT als jemand anderes.
+Antworte nur mit "ja" (eindeutig jemand anderes) oder "nein".`;
+
+/**
+ * Was the heard sentence clearly meant for someone else (people in his room, a call, TV)?
+ * A separate one-word question: in her role the model answered everything (field 05.12.:
+ * "Ja Mama, ich komm gleich" got an answer even with the rule and examples in her prompt);
+ * asked on its own it judged 18 of 18 test sentences right, in ~160 ms. Unsure or slow → false.
+ */
+export async function spokeToSomeoneElse(model: string, context: string, heard: string, timeoutMs = 1500, fetchImpl: typeof fetch = fetch): Promise<boolean> {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const res = await fetchImpl(`${LMSTUDIO}/chat/completions`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model, temperature: 0, reasoning_effort: 'none', max_tokens: 3,
+        messages: [{ role: 'system', content: OTHER_SYS }, { role: 'user', content: `${context ? `Bisher:\n${context}\n\n` : ''}Gehört: „${heard}“` }],
+      }),
+      signal: ctl.signal,
+    });
+    const j = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    return /^\W*ja\b/i.test(j.choices?.[0]?.message?.content ?? '');
+  } catch {
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function* streamChat(
   req: { model: string; messages: ChatMsg[]; tools: ToolSpec[]; signal: AbortSignal },
   fetchImpl: typeof fetch = fetch,

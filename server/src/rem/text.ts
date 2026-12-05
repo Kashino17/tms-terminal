@@ -236,3 +236,97 @@ export function echoOf(heard: string, said: string): boolean {
   }
   return prev[s.length] / h.length >= 0.7;
 }
+
+/* ── Forwarding his words to a terminal, without the model ─────────────────────
+ * Field log 05.12.: "Sag, dass diese 7 Dollar klar gehen." — Qwen4 passed the
+ * start word "Ich hab gesagt GoFoot." (not in the sentence), nothing went out
+ * and Rem asked back. "Sag/Schreib/Frag (ihm|<Terminal>) …" is read here.   */
+
+const FW_LEAD = /^(?:(?:rem|also|okay|ok|gut|so|und|dann|ja|jetzt|bitte|hey|äh|ähm|kannst du|könntest du|würdest du)[\s,.!]+)*/i;
+const FW_VERB = /^(?:sag|sage|sagst|schreib|schreibe|schreibst|schick|schicke|schickst|richte|richt|richtest|antworte|antwortest|gib|gibst|frag|frage|fragst|teil|teile)(?=[\s,:]|$)/i;
+/** Words that point at the terminal being talked about. */
+const FW_RECIPIENT = new Set(['ihm', 'ihn', 'ihr', 'ihnen', 'claude', 'codex', 'gemini', 'dem', 'der', 'den', 'an', 'zu', 'bei', 'terminal', 'dort', 'da', 'rüber', 'hin']);
+const FW_FILL = new Set(['mal', 'noch', 'auch', 'bitte', 'doch', 'einfach', 'jetzt', 'kurz', 'bescheid', 'weiter', 'durch', 'aus', 'zurück', 'nochmal', 'direkt', 'gleich', 'schnell']);
+
+/**
+ * "Sag Truscon, die 7 Dollar gehen klar" → { target, message: 'Die 7 Dollar gehen klar' }.
+ * target 'focus' = no name, but clearly for the terminal at hand ("Sag ihm …", "Sag, dass …").
+ * null = not a forwarding sentence ("Sag mal, wie geht's?", "Sag mir …").
+ */
+export function forwardIntent<T>(utterance: string, resolve: (name: string) => T | null): { target: T | 'focus'; message: string } | null {
+  const s = utterance.trim().replace(FW_LEAD, '');
+  const v = FW_VERB.exec(s);
+  if (!v) return null;
+  const rest = s.slice(v[0].length);
+  const toks = [...rest.matchAll(/\S+/g)];
+  let target: T | null = null;
+  let recipient = false;
+  let sep = '';
+  let start = -1;
+  for (let i = 0; i < toks.length && i < 7; i++) {
+    const raw = toks[i][0];
+    const w = norm(raw);
+    const endsSep = /[,:;]$/.test(raw);
+    if (!w) { if (/^[,:;]+$/.test(raw)) { sep = raw[0]; start = i + 1; break; } continue; }
+    if (w === 'dass' || w === 'ob') { sep = w; start = i; break; }
+    if (w === 'mir' || w === 'uns') return null;
+    let took = 0;
+    if (FW_RECIPIENT.has(w)) { recipient = true; took = 1; }
+    else if (FW_FILL.has(w)) took = 1;
+    else if (!target) {
+      for (let n = Math.min(3, toks.length - i); n >= 1 && !took; n--) {
+        // A name never runs across a comma: "Scraper, die …" stops at the comma.
+        if (toks.slice(i, i + n - 1).some((t) => /[,:;.!?]$/.test(t[0]))) continue;
+        const cand = toks.slice(i, i + n).map((t) => t[0]).join(' ').replace(/[,:;.!?]+$/, '');
+        if (cand.replace(/[^\p{L}\p{N}]/gu, '').length < 3) continue;
+        const t = resolve(cand);
+        if (t) { target = t; took = n; }
+      }
+    }
+    if (!took) { start = i; break; }
+    const last = toks[i + took - 1][0];
+    i += took - 1;
+    if (/[,:;]$/.test(last) || endsSep) { sep = sep || last.slice(-1); start = i + 1; break; }
+  }
+  if (start < 0 || start >= toks.length) return null;
+  // "Sag, dass …": the comma first, then the conjunction.
+  const first = norm(toks[start][0]);
+  if (first === 'dass' || first === 'ob') sep = first;
+  // An explicit addressee, or a plain "Sag, dass …" / "Antworte: …" right after a talk about one terminal.
+  if (!target && !recipient && !(sep === 'dass' || sep === 'ob' || sep === ':')) return null;
+  let message = rest.slice(toks[start].index).trim();
+  if (sep === 'dass') message = message.replace(/^dass\s+/i, '');
+  message = message.replace(/^[,:;\s]+/, '');
+  if (message.replace(/[^\p{L}\p{N}]/gu, '').length < 2) return null;
+  message = message.charAt(0).toUpperCase() + message.slice(1);
+  return { target: target ?? 'focus', message };
+}
+
+/**
+ * The message part of a sentence when the model's start word is not in it:
+ * a forwarding sentence, else what follows a colon or a "dass".
+ */
+export function messageOf(utterance: string): string | null {
+  const fw = forwardIntent(utterance, () => null)?.message;
+  if (fw) return fw;
+  const m = /:\s*(\S.*)$/s.exec(utterance) ?? /\bdass\s+(\S.*)$/is.exec(utterance);
+  if (!m || m[1].replace(/[^\p{L}\p{N}]/gu, '').length < 2) return null;
+  return m[1].charAt(0).toUpperCase() + m[1].slice(1).trim();
+}
+
+/**
+ * Her own words coming back through the phone's mic (field 05.12.: her sentence
+ * landed as his, "… oder meinst du eine andere Mai?"). Word pairs: at least half
+ * of what was heard (and 4 pairs) is something she said in the last minute.
+ */
+export function echoOfRecent(heard: string, said: string[]): boolean {
+  const words = (t: string) => t.split(/[\s\-–—]+/).map(norm).filter(Boolean);
+  const h = words(heard);
+  if (h.length < 3) return false;
+  const pairs = new Set<string>();
+  for (const t of said) { const w = words(t); for (let i = 0; i + 1 < w.length; i++) pairs.add(`${w[i]} ${w[i + 1]}`); }
+  let hit = 0;
+  for (let i = 0; i + 1 < h.length; i++) if (pairs.has(`${h[i]} ${h[i + 1]}`)) hit++;
+  const n = h.length - 1;
+  return hit >= Math.min(4, n) && hit / n >= 0.35;
+}

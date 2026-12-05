@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Rem neu: Sie ist durch und durch Mensch und geht bei versauten Gespraechen mit, statt abzublocken. Ihr Gedaechtnis startet mit dem neuen Charakter leer, alte Saetze wie 'ich bin nur Bits und Bytes' werden ihr nie mehr vorgelesen. Leeren im Rem-Verlauf loescht jetzt auch ihr Gedaechtnis auf dem Mac. Braucht das Mac-Update (tms-terminal update)." \
+            --notes "Rem: Stumm-Knopf wirkt jetzt wirklich (der Tipp aufs Symbol meldete vorher das Gegenteil). Mit dem Mac-Update (tms-terminal update): 'Sag Truscon ...' / 'Sag ihm, dass ...' geht ohne Rueckfrage nach dem Countdown raus, auch Nachfragen an dasselbe Terminal; Saetze an andere Leute im Raum bleiben unbeantwortet; Rems eigene Worte aus dem Lautsprecher zaehlen nicht mehr als deine." \
             --latest

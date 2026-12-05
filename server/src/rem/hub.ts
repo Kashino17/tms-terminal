@@ -12,7 +12,7 @@ import { classifyScreen } from '../notifications/prompt.classifier';
 import { readAnswers } from '../reader';
 import { prewarmVoice, remVoicePaths, synthesize } from '../voice/engine';
 import { logger } from '../utils/logger';
-import { pickModel, streamChat } from './llm';
+import { pickModel, streamChat, spokeToSomeoneElse } from './llm';
 import { RemMemory } from './memory';
 import { RemSession, type RemOut } from './session';
 import { SpeechTracker } from './speaking';
@@ -27,7 +27,7 @@ import { transcribe as whisperTranscribe } from '../audio/whisper-sidecar';
 export interface SessionLike {
   open(greet?: boolean): void;
   close(): void;
-  hear(text: string): void;
+  hear(text: string, opts?: { voice?: boolean }): void;
   stop(): void;
   played(seq: number): void;
   confirm(id: string, ok: boolean): void;
@@ -152,6 +152,7 @@ function realSession(send: (m: Out) => void, opts?: SessionOpts): SessionLike {
     send,
     model,
     llm: (req) => streamChat(req),
+    elsewhere: (model, context, heard) => spokeToSomeoneElse(model, context, heard),
     synth: (text, opts) => synthesize(text, opts),
     voice: { ref: voice.ref, refText },
     board: remBoard,
@@ -200,7 +201,7 @@ export function createRemConnection(send0: (m: Out) => void, deps: HubDeps = DEF
     if (!ears && deps.listener) ears = deps.listener(send, (text) => {
       if (!session?.isOpen) return;
       log(`[rem] heard ${text.length} chars`);
-      session.hear(text);
+      session.hear(text, { voice: true });
     }, { speaking: () => voiceNow.now(), recent: () => voiceNow.recent(), interrupt: () => { voiceNow.stopped(); session?.interrupt?.(); } });
     return ears;
   };

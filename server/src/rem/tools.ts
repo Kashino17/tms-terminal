@@ -8,7 +8,7 @@ import { classifyScreen } from '../notifications/prompt.classifier';
 import type { ScreenView } from '../terminal/emulator.mirror';
 import type { ToolCall, ToolSpec } from './llm';
 import type { RemTerminal, TerminalBoard } from './terminals';
-import { verbatimSlice } from './text';
+import { verbatimSlice, messageOf } from './text';
 
 export interface RemCard {
   id: string;
@@ -45,6 +45,8 @@ export interface ToolCtx {
   peerAction(device: string, a: PeerAction): void;
   /** Shows the words with a short countdown; false = the user stopped it. */
   confirm(text: string, target: RemTerminal): Promise<boolean>;
+  /** The terminal the talk is about (last one used or announced) — for "sag ihm noch …". */
+  focus?: RemTerminal | null;
 }
 
 const term = { type: 'string', description: 'Name des Terminals (wie in terminals())' };
@@ -67,6 +69,14 @@ const localDevice = (ctx: ToolCtx): string => ctx.board.device;
 let cardSeq = 0;
 const card = (t: RemTerminal, c: Omit<RemCard, 'id' | 'terminal' | 'name' | 'device'>): RemCard =>
   ({ id: `c${++cardSeq}`, terminal: t.id, name: t.name, device: t.device, ...c });
+
+/** His words into a terminal, after the short countdown on the phone. */
+export async function sendWords(t: RemTerminal, words: string, ctx: ToolCtx): Promise<{ result: string; ui?: RemUi }> {
+  if (!(await ctx.confirm(words, t))) return { result: 'Der Nutzer hat das Senden gestoppt.' };
+  if (t.device !== localDevice(ctx)) ctx.peerAction(t.device, { sessionId: t.id, action: 'paste', data: words });
+  else if (!(await ctx.paste(t.id, words + '\r'))) return { result: 'Das Terminal reagiert nicht.' };
+  return { result: 'Wörtlich gesendet.', ui: { card: card(t, { tag: 'gesendet', tagKind: 'ok', body: words, done: 'Gesendet' }) } };
+}
 
 export async function runTool(call: ToolCall, ctx: ToolCtx): Promise<{ result: string; ui?: RemUi }> {
   let args: Record<string, unknown> = {};
@@ -136,13 +146,12 @@ export async function runTool(call: ToolCall, ctx: ToolCtx): Promise<{ result: s
       return { result: `Option ${n} gewählt.`, ui: { card: card(t, { tag: 'erledigt', tagKind: 'ok', body: '', done: `${n} · ${cls.options.find((o) => o.n === n)?.text ?? ''}` }) } };
     }
     case 'send_words': {
-      const t = target(); if (!t) return missing;
-      const words = verbatimSlice(ctx.utterance, String(args.from_word ?? ''));
-      if (!words) return { result: 'Nicht gesendet: Das Startwort ist unklar. Frag, welche Worte genau rausgehen sollen.' };
-      if (!(await ctx.confirm(words, t))) return { result: 'Der Nutzer hat das Senden gestoppt.' };
-      if (t.device !== localDevice(ctx)) ctx.peerAction(t.device, { sessionId: t.id, action: 'paste', data: words });
-      else if (!(await ctx.paste(t.id, words + '\r'))) return { result: 'Das Terminal reagiert nicht.' };
-      return { result: 'Wörtlich gesendet.', ui: { card: card(t, { tag: 'gesendet', tagKind: 'ok', body: words, done: 'Gesendet' }) } };
+      const t = (name ? ctx.board.find(name) : null) ?? (!name ? ctx.focus ?? null : null); if (!t) return missing;
+      // The model's start word is often not in the sentence at all (field 05.12.: "Ich hab gesagt GoFoot.") —
+      // then the message is read from the sentence itself ("Sag ihm, dass …" → what follows).
+      const words = verbatimSlice(ctx.utterance, String(args.from_word ?? '')) ?? messageOf(ctx.utterance);
+      if (!words) return { result: 'Nicht gesendet: Welche Worte genau rausgehen sollen, ist unklar. Frag ihn kurz.' };
+      return sendWords(t, words, ctx);
     }
     case 'show': {
       const kind = String(args.kind ?? '');
