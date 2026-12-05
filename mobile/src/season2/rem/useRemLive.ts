@@ -23,6 +23,12 @@ import { DictationUpload, type DictationIO } from '../hooks/dictationClient';
 import { createSpeechQueue, type SpeechPiece, type SpeechQueue } from '../speech/queue.core.mjs';
 import { createVad, micWanted } from './vad.core.mjs';
 import { micPlan } from './micPlan.core.mjs';
+import { planClips, clipFileName } from './clipCache.core.mjs';
+/** Her loudness while someone talks over her, and how long that may last without word from the Mac. */
+const DUCK_VOLUME = 0.25;
+const DUCK_SAFETY_MS = 3000;
+/** A laugh-along waits at most this long for her answer to end. */
+const CLIP_AFTER_MS = 6000;
 import { createPeerBook } from './peers.core.mjs';
 import { REM_AVATAR } from './remAvatar';
 
@@ -44,6 +50,7 @@ const RemMic = Platform.OS === 'android' ? (NativeModules.RemMic as {
   start(): Promise<{ uri: string; aec: boolean }>; stop(): Promise<void>; echoCancel?: boolean;
   // Her voice on the call path (older APKs lack these: then expo-av as before).
   callMode?(on: boolean): Promise<boolean>; voiceLoad?(uri: string): Promise<number>; voicePlay?(id: number): void; voiceRelease?(id: number): void;
+  voiceVolume?(v: number): void;
 } | undefined) : undefined;
 const remMicEvents = RemMic ? new NativeEventEmitter(NativeModules.RemMic) : null;
 const HAS_AEC = !!RemMic && RemMic.echoCancel === true;
@@ -91,6 +98,13 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     turn: -1,
     queue: null as SpeechQueue | null,
     pieces: new Map<number, RemSpeechMsg>(),
+    /** Her reaction clips, prepared natively (id from the Mac → native player id). */
+    clips: new Map<string, { nid: number; uri: string }>(),
+    /** A clip to play once her current answer is over (she laughs along, then goes on). */
+    clipAfter: null as { id: string; until: number } | null,
+    clipMissLogged: false,
+    /** Talked over: her voice is quieter until the Mac says otherwise (or this safety runs out). */
+    duckTimer: null as ReturnType<typeof setTimeout> | null,
     // microphone
     rec: null as { stop(): Promise<void> } | null,
     /** The last mic plan (logged on change). */
@@ -327,11 +341,51 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
     remCall('setState', s.playing ? 'speak' : s.server);
   }, [s, remCall]);
 
+  /** Her voice quieter (talked over) or back to full. Never left quiet: a safety lifts it after 3 s. */
+  const duckVoice = useCallback((on: boolean) => {
+    if (s.duckTimer) { clearTimeout(s.duckTimer); s.duckTimer = null; }
+    RemMic?.voiceVolume?.(on ? DUCK_VOLUME : 1);
+    if (on) s.duckTimer = setTimeout(() => { s.duckTimer = null; RemMic?.voiceVolume?.(1); }, DUCK_SAFETY_MS);
+  }, [s]);
+
+  const playClip = useCallback((id: string) => {
+    const c = s.clips.get(id);
+    if (!c || !RemMic?.voicePlay) {
+      if (!s.clipMissLogged) { s.clipMissLogged = true; send('rem:log', { text: `clip ${id} not loaded — skipped` }); }
+      return;
+    }
+    RemMic.voicePlay(c.nid);
+  }, [s, send]);
+
+  /** The Mac's clip list (room open): new ones prepared, gone ones freed, known ones kept. */
+  const loadClips = useCallback(async (list: Array<{ id: string; audio: string }>) => {
+    if (!RemMic?.voiceLoad || !RemMic.voiceRelease) return;
+    const plan = planClips([...s.clips.keys()], list);
+    for (const id of plan.release) {
+      const c = s.clips.get(id); s.clips.delete(id);
+      if (c) { RemMic.voiceRelease(c.nid); FileSystem.deleteAsync(c.uri, { idempotent: true }).catch(() => {}); }
+    }
+    let failed = 0;
+    for (const id of plan.load) {
+      const clip = list.find((c) => c.id === id);
+      if (!clip) continue;
+      try {
+        const uri = `${FileSystem.cacheDirectory}${clipFileName(id)}`;
+        await FileSystem.writeAsStringAsync(uri, clip.audio, { encoding: FileSystem.EncodingType.Base64 });
+        s.clips.set(id, { nid: await RemMic.voiceLoad(uri), uri });
+      } catch { failed++; }
+    }
+    s.clipMissLogged = false;
+    if (plan.load.length) send('rem:log', { text: `clips: ${plan.load.length - failed} loaded${failed ? `, ${failed} failed` : ''}, ${s.clips.size} ready` });
+  }, [s, send]);
+
   const stopVoice = useCallback(() => {
+    duckVoice(false);
+    s.clipAfter = null;
     s.queue?.stop(); s.queue = null; s.pieces.clear();
     remCall('stop');
     if (s.playing) { s.playing = false; showState(); void syncMic(); }
-  }, [s, remCall, showState, syncMic]);
+  }, [s, remCall, showState, syncMic, duckVoice]);
 
   const queueFor = useCallback((turn: number): SpeechQueue => {
     if (s.queue && s.turn === turn) return s.queue;
@@ -391,12 +445,17 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
         }
         send('rem:played', { seq });
       },
-      onDone: () => { if (s.queue === q) { s.queue = null; s.playing = false; showState(); if (outside()) remCall('say', { done: true }); void syncMic(); } },
+      onDone: () => {
+        if (s.queue !== q) return;
+        s.queue = null; s.playing = false; showState(); if (outside()) remCall('say', { done: true }); void syncMic();
+        const after = s.clipAfter; s.clipAfter = null;
+        if (after && Date.now() < after.until) playClip(after.id);
+      },
       onError: () => { if (s.queue === q) { s.queue = null; s.playing = false; showState(); if (outside()) remCall('say', { done: true }); void syncMic(); } },
     });
     s.queue = q;
     return q;
-  }, [s, remCall, send, showState, syncMic]);
+  }, [s, remCall, send, showState, syncMic, playClip]);
 
   // ── page → here ──────────────────────────────────────────────────────────
   const onPage = useCallback((type: string, payload: Record<string, unknown>): boolean => {
@@ -572,6 +631,17 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
         // He talked over her (the Mac heard his own words): her voice stops, his utterance goes on.
         stopVoice();
         break;
+      case 'rem:duck': duckVoice(p.on === true); break;
+      case 'rem:clips':
+        if (Array.isArray(p.clips)) void loadClips(p.clips as Array<{ id: string; audio: string }>);
+        break;
+      case 'rem:clip': {
+        // A reaction in her voice: now (after a stop, in his pause), or once her answer is over.
+        if (typeof p.id !== 'string') break;
+        if (p.after === true && s.playing) s.clipAfter = { id: p.id, until: Date.now() + CLIP_AFTER_MS };
+        else playClip(p.id);
+        break;
+      }
       case 'rem:text':
         if (outside()) remCall('say', { rem: p.text, done: true }); else remCall('text', p.turn, p.text);
         break;
@@ -595,7 +665,7 @@ export function useRemLive({ call, remDev, remConn, peers, connOf, listens }: Us
       default: break;
     }
     return true;
-  }, [remDev, s, book, remCall, showState, syncMic, queueFor, stopVoice]);
+  }, [remDev, s, book, remCall, showState, syncMic, queueFor, stopVoice, duckVoice, loadClips, playClip]);
 
   // ── peers → Rem, while the room is open ──────────────────────────────────
   useEffect(() => {

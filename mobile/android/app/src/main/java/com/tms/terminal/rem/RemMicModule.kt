@@ -67,6 +67,8 @@ class RemMicModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ct
     private val players = HashMap<Int, Piece>()
     private var nextVoice = 1
     private var callOn = false
+    /** Her loudness: 1 normally, lower while someone talks over her (rem:duck). */
+    private var volume = 1f
 
     private fun audio() = reactApplicationContext.getSystemService(AudioManager::class.java)
 
@@ -121,7 +123,15 @@ class RemMicModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ct
         } catch (e: Throwable) { mp.release(); p.mp = null; throw e }
         p.mp = mp
         p.call = callOn
+        try { mp.setVolume(volume, volume) } catch (_: Throwable) {}
         return mp
+    }
+
+    /** All of her voice quieter or back to full — also pieces already playing (talked over: rem:duck). */
+    @ReactMethod
+    fun voiceVolume(v: Double) {
+        volume = v.toFloat().coerceIn(0f, 1f)
+        for (p in players.values) try { p.mp?.setVolume(volume, volume) } catch (_: Throwable) {}
     }
 
     /** One piece of her voice, prepared for the current path; resolves an id for voicePlay/voiceRelease. */
@@ -146,7 +156,8 @@ class RemMicModule(ctx: ReactApplicationContext) : ReactContextBaseJavaModule(ct
         val mp = try { prepare(p) } catch (_: Throwable) { return end() }
         mp.setOnCompletionListener { end() }
         mp.setOnErrorListener { _, _, _ -> end(); true }
-        try { mp.start() } catch (_: Throwable) { end() }
+        // A clip plays again and again: from the start each time.
+        try { mp.setVolume(volume, volume); mp.seekTo(0); mp.start() } catch (_: Throwable) { end() }
     }
 
     @ReactMethod
