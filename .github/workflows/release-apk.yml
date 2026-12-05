@@ -90,5 +90,5 @@ jobs:
           gh release create "$TAG" \
             "TMS-Terminal-v${{ steps.ver.outputs.version }}.apk" \
             --title "TMS Terminal $TAG" \
-            --notes "Rem ueberall: Rem schwebt auf Wunsch auch ausserhalb von TMS ueber jeder App (Einstellungen > Diktat > Bubble > Rem ueberall). Halten = sprechen, sie antwortet mit Stimme und Sprechblase; Tippen oeffnet den Raum; zum z z ziehen = 15 Min. Ruhe. Meldungen vorlesen (fertige/wartende Terminals) abschaltbar. Braucht die Bedienungshilfe der Diktat-Bubble und das Mac-Update (tms-terminal update)." \
+            --notes "Rem ins Wort fallen: Im Rem-Raum hoert das Handy mit Echo-Unterdrueckung weiter zu, waehrend Rem spricht. Sobald der Mac drei Antworten ohne Echo gemessen hat, kannst du sie einfach unterbrechen - sie hoert auf und antwortet auf dich; gemerkt wird nur, was sie wirklich gesagt hat. Ihr eigenes Echo wird erkannt und nie als deine Worte genommen. Braucht das Mac-Update (tms-terminal update)." \
             --latest
