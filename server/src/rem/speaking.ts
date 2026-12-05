@@ -18,11 +18,17 @@ export class SpeechTracker {
 
   constructor(private nowMs: () => number = Date.now) {}
 
+  /** What plays now is only a reaction clip ("mhm", "Oh – sorry"), not her answer. */
+  clipOnly(): boolean {
+    return this.now() !== null && this.current?.seq === -1;
+  }
+
   sent(m: { type: string; payload?: unknown }): void {
     if (m.type === 'rem:clip') {
       // A reaction clip plays at once (or right after the piece): her voice for its length.
-      const c = (m.payload ?? {}) as { text?: string; ms?: number };
-      if (!c.text) return;
+      const c = (m.payload ?? {}) as { text?: string; ms?: number; after?: boolean };
+      // "After the piece" plays later, at a time only the phone knows: the piece playing stays hers.
+      if (!c.text || c.after) return;
       const now = this.nowMs(), ms = typeof c.ms === 'number' ? c.ms : 0;
       this.current = { seq: -1, until: now + ms + TAIL_MS };
       this.pieces.set(-1, { text: c.text, ms });

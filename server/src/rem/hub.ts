@@ -255,6 +255,8 @@ export function createRemConnection(send0: (m: Out) => void, deps: HubDeps = DEF
   };
   /** This connection is the floating bubble outside the app (rem:open background). */
   let background = false;
+  /** The phone keeps her clips per connection: sent once (≈ 0.5 MB), not at every room open. */
+  let clipsSent = false;
   /** The bubble with "Meldungen vorlesen" off: Rem answers, but never speaks up on her own. */
   let quiet = false;
   const get = (): SessionLike => (session ??= deps.session(send, { announce: () => !quiet && (!background || !foregroundOpen()) }));
@@ -268,7 +270,11 @@ export function createRemConnection(send0: (m: Out) => void, deps: HubDeps = DEF
       session.hear(text, { voice: true });
     }, {
       speaking: () => voiceNow.now(), recent: () => voiceNow.recent(),
-      interrupt: (why) => { voiceNow.stopped(); session?.interrupt?.(why); },
+      interrupt: (why) => {
+        // Over her "mhm" (only a clip plays): nothing of her answer to cut — his turn just goes on.
+        if (voiceNow.clipOnly()) { log(`[rem] talk over a clip (${why ?? 'talk'}) — no interruption`); send({ type: 'rem:duck', payload: { on: false } }); return; }
+        voiceNow.stopped(); session?.interrupt?.(why);
+      },
       duck: (on) => send({ type: 'rem:duck', payload: { on } }),
       react: (kind) => { session?.react?.(kind); },
       pause: (text) => { void session?.backchannel?.(text, () => ears?.paused?.() ?? false); },
@@ -284,7 +290,7 @@ export function createRemConnection(send0: (m: Out) => void, deps: HubDeps = DEF
       if (!msg.type.startsWith('rem:')) return false;
       const p = (msg.payload ?? {}) as Record<string, unknown>;
       switch (msg.type) {
-        case 'rem:open': { deps.prewarm?.(); background = p.background === true; quiet = p.announce === false; log(`[rem] room open (${background ? 'bubble' : 'app'}${quiet ? ', quiet' : ''})`); const s = get(); s.open(p.greet === true); s.sendClips?.(); openRooms.set(s, background); roomsChanged(); break; }
+        case 'rem:open': { deps.prewarm?.(); background = p.background === true; quiet = p.announce === false; log(`[rem] room open (${background ? 'bubble' : 'app'}${quiet ? ', quiet' : ''})`); const s = get(); s.open(p.greet === true); if (!clipsSent) { clipsSent = true; s.sendClips?.(); } openRooms.set(s, background); roomsChanged(); break; }
         case 'rem:close': log('[rem] room closed'); voiceNow.stopped(); closeRoom(); break;
         case 'rem:type': if (typeof p.text === 'string') get().hear(p.text.slice(0, 4000)); break;
         case 'rem:stop': voiceNow.stopped(); session?.stop(); break;

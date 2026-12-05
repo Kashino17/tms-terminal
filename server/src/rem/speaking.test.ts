@@ -106,3 +106,15 @@ test('SpeechTracker: ein Clip (rem:clip) zählt als ihre Stimme, solange er läu
   assert.equal(t.now(), null);
   assert.equal(t.recent(), 'Oh – sorry, sag du.');
 });
+
+test('SpeechTracker: ein Clip „nach dem Stück“ (Mitlachen) ersetzt nicht das laufende Stück', () => {
+  let now = 0;
+  const t = new SpeechTracker(() => now);
+  t.sent(speech(1, 0, 'Game Build ist fertig.'));
+  t.played(0);
+  t.sent({ type: 'rem:clip', payload: { id: 'la', text: 'Hihi.', ms: 600, after: true } });
+  assert.equal(t.now(), 'Game Build ist fertig.');
+  assert.equal(t.clipOnly(), false);
+  t.sent({ type: 'rem:clip', payload: { id: 'm', text: 'Mhm.', ms: 400 } });
+  assert.equal(t.clipOnly(), true);
+});

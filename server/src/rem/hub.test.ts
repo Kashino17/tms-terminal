@@ -193,6 +193,9 @@ test('Reinreden: duck geht ans Handy, Lachen und Unterbrechen-Grund an die Sitzu
   h.ctl!.interrupt('stop');
   assert.deepEqual(out.filter((m) => m.type === 'rem:duck').map((m) => m.payload), [{ on: true }]);
   assert.deepEqual(calls, ['open false', 'clips', 'react laugh', 'interrupt stop']);
+  c.handle({ type: 'rem:close' });
+  c.handle({ type: 'rem:open', payload: {} });
+  assert.equal(calls.filter((x) => x === 'clips').length, 1, 'Clips nur einmal pro Verbindung');
 });
 
 test('Pause in seiner Erzählung geht an die Sitzung, mit „noch still?“ vom Zuhörer', async () => {
@@ -209,4 +212,22 @@ test('Pause in seiner Erzählung geht an die Sitzung, mit „noch still?“ vom 
   h.ctl!.pause('und dann war der Laden zu', 5000);
   assert.ok(calls.includes('bc und dann war der Laden zu'));
   assert.equal(still!(), true);
+});
+
+test('Er redet über ihr „mhm“ (nur ein Clip läuft): keine Unterbrechung, kein „sorry“', () => {
+  const { s, calls } = stub();
+  (s as SessionLike & { interrupt(why?: string): void }).interrupt = (why) => { calls.push(`interrupt ${why}`); };
+  const h: { ctl?: ListenerCtl; send?: (m: never) => void } = {};
+  const out: Array<{ type: string; payload?: unknown }> = [];
+  const c = createRemConnection((m) => out.push(m as never), {
+    session: (send) => { h.send = send as never; return s; }, setPeers: () => {},
+    listener: (_send, _h, k) => { h.ctl = k; return { handle: () => false, dispose: () => {} }; },
+  });
+  c.handle({ type: 'rem:open', payload: {} });
+  c.handle({ type: 'dictation:start', payload: { id: 'rem-c', format: 'adts' } });
+  h.send!({ type: 'rem:clip', payload: { id: 'm', text: 'Mhm.', ms: 400 } } as never);
+  assert.equal(h.ctl!.speaking(), 'Mhm.');
+  h.ctl!.interrupt('talk');
+  assert.ok(!calls.some((x) => x.startsWith('interrupt')), calls.join(','));
+  assert.deepEqual(out.filter((m) => m.type === 'rem:duck').map((m) => m.payload), [{ on: false }], 'wieder laut');
 });
