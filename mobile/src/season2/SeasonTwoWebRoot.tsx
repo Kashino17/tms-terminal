@@ -73,6 +73,7 @@ import { hydrateScrollback, getScrollback, appendScrollback, dropScrollback, flu
 import { LIQUID_DECK_HTML } from './web/liquidDeckHtml';
 import { activeDeviceId, dictationDeviceId, speechDeviceId } from './bund/devices.core.mjs';
 import { startRemVoice, type RemVoiceRun } from './speech/remVoice';
+import { useRemLive } from './rem/useRemLive';
 import type { BundDevice } from './bund/devices.core.mjs';
 import { clipStore } from './bund/clipboardStore';
 
@@ -187,6 +188,8 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
   /** Mehrere Geräte gleichzeitig: zu welchem Server gehört welche Sitzung. Eingaben,
    *  Größen, Schließen usw. gehen über die Verbindung GENAU dieses Servers. */
   const sessionServer = useRef<Record<string, string>>({});
+  /** Rem Live (rem/useRemLive.ts): sees every device's messages and the room's page messages first. */
+  const remLiveRef = useRef<ReturnType<typeof useRemLive> | null>(null);
   /** Weitere erreichbare Geräte neben dem Hauptserver — ihre Terminals stehen mit in der Leiste. */
   const [peers, setPeers] = useState<S2Server[]>([]);
   const peersRef = useRef<S2Server[]>([]);
@@ -475,6 +478,7 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
     };
 
     return (m: any) => {
+      if (remLiveRef.current?.onServer(srvId, m)) return;
       // ── Wörterbuch + Tempo: nur vom Rechner, der diktiert ──
       if (m?.type === 'dict:state') { dictRelay().state(srvId, dictDevRef.current, m.payload ?? {}); return; }
       // ── Gemeinsame Zwischenablage (server/src/clipboard) ──
@@ -1181,6 +1185,20 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
   useEffect(() => {
     if (ready) call('setDictationAvailable', !!dictDev);
   }, [ready, dictDev, call]);
+  // Rem Live lives on the device that dictates and speaks (the Mac).
+  remLiveRef.current = useRemLive({
+    call,
+    remDev: dictDev ?? null,
+    remConn: dictWs,
+    peers: () => devicesRef.current
+      .filter((d) => d.online && d.id !== dictDevRef.current)
+      .map((d) => ({
+        id: d.id,
+        name: devInfo(d.id)?.server.name || 'Gerät',
+        sessionIds: Object.entries(sessionServer.current).filter(([, owner]) => owner === d.id).map(([sid]) => sid),
+      })),
+    connOf: (id) => getConnection(id),
+  });
   // Android-Diktat-Bubble: streamt selbst (eigener Bedienungshilfe-Dienst) —
   // an genau dieses Gerät.
   const dictHost = dictInfo?.server.host, dictPort = dictInfo?.server.port, dictToken = dictInfo?.token;
@@ -1321,6 +1339,9 @@ export function SeasonTwoWebRoot({ navigation }: Props) {
     let msg: { type: string; payload: any };
     try { msg = JSON.parse(event.nativeEvent.data); } catch { return; }
     const { type, payload } = msg;
+
+    if (type === 'bridge:ready') remLiveRef.current?.pageReset();
+    if (remLiveRef.current?.onPage(type, payload ?? {})) return;
 
     if (type === 'bridge:ready') {
       // A native WebView recreation (Fold unfold, Activity relaunch) loads a
